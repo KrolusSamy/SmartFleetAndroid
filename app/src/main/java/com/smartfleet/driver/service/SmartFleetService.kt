@@ -18,8 +18,13 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.smartfleet.driver.BuildConfig
 import com.smartfleet.driver.ble.BleManager
+import com.smartfleet.driver.ble.RoadContextPacket
 import com.smartfleet.driver.gps.GpsPayload
+import com.smartfleet.driver.here.GeoPoint
+import com.smartfleet.driver.here.HereRoadResult
+import com.smartfleet.driver.here.HereSpeedLimitClient
 import com.smartfleet.driver.usage.ForegroundAppTracker
 import com.smartfleet.driver.usage.UsageAccess
 import kotlinx.coroutines.CoroutineScope
@@ -35,23 +40,35 @@ import org.json.JSONObject
 class SmartFleetService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val fused by lazy { LocationServices.getFusedLocationProviderClient(this) }
+    private val hereClient by lazy { HereSpeedLimitClient(BuildConfig.HERE_API_KEY) }
     private lateinit var ble: BleManager
     private lateinit var tracker: ForegroundAppTracker
     private var connected = false
     @Volatile private var shareGps = false
     @Volatile private var shareUsage = false
+    @Volatile private var shareRoad = false
     private var carNumber = "NU-001"
     private var lastLocation: Location? = null
     private var reconnectJob: Job? = null
     private var usageJob: Job? = null
+    private var roadHeartbeatJob: Job? = null
     private var locationStarted = false
+    private val roadTrace = mutableListOf<GeoPoint>()
+    private val roadCache = linkedMapOf<String, Pair<HereRoadResult, Long>>()
+    private var lastRoadLookupLocation: Location? = null
+    private var lastRoadLookupAt = 0L
+    private var lastRoadResult: HereRoadResult? = null
+    private var lastRoadResultAt = 0L
+    private var roadSequence = 0
+    private var roadLookupInFlight = false
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val location = result.lastLocation ?: return
             lastLocation = location
-            if (connected && shareGps && location.accuracy <= 25f) {
-                ble.sendGps(GpsPayload.from(location))
+            if (connected && location.accuracy <= 25f) {
+                if (shareGps) ble.sendGps(GpsPayload.from(location))
+                if (shareRoad) collectRoadTraceAndResolve(location)
             }
         }
     }
@@ -71,7 +88,8 @@ class SmartFleetService : Service() {
             onConnection = { isConnected ->
                 connected = isConnected
                 if (isConnected) {
-                    if (shareGps) startLocation()
+                    if (shareGps || shareRoad) startLocation()
+                    if (shareRoad) startRoadHeartbeat()
                     saveStatus("Connected to " + carNumber + " • phone → ESP32 only")
                     updateNotification("Connected to " + carNumber)
                 } else {
@@ -94,18 +112,24 @@ class SmartFleetService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            if (shareGps && !hasLocationPermission()) {
-                saveStatus("GPS sharing is ON, but location permission is missing")
+            if ((shareGps || shareRoad) && !hasLocationPermission()) {
+                saveStatus("Location permission is required for GPS or HERE road intelligence")
                 return START_STICKY
+            }
+            if (shareRoad && !hereClient.isConfigured) {
+                shareRoad = false
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_SHARE_ROAD, false).apply()
+                saveStatus("HERE road intelligence disabled • HERE_API_KEY is not configured")
             }
             if (shareUsage && !UsageAccess.isGranted(this)) {
                 saveStatus("App usage sharing is ON, but Usage Access is missing")
             }
             if (reconnectJob?.isActive != true) connectLoop()
-            if (usageJob?.isActive != true) {
+            if (usageJob?.isActive != true && shareUsage && UsageAccess.isGranted(this)) {
                 tracker.reset()
                 usageLoop()
             }
+            if (shareRoad) startRoadHeartbeat() else roadHeartbeatJob?.cancel()
             return START_STICKY
         }
 
@@ -114,8 +138,13 @@ class SmartFleetService : Service() {
             ?: "NU-001"
         applySharingSettings()
 
-        if (!shareGps && !shareUsage) {
-            saveStatus("Sharing is off. Enable GPS or App usage in the app.")
+        if (shareRoad && !hereClient.isConfigured) {
+            saveStatus("HERE road intelligence is unavailable • configure HERE_API_KEY")
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_SHARE_ROAD, false).apply()
+            shareRoad = false
+        }
+        if (!shareGps && !shareUsage && !shareRoad) {
+            saveStatus("Sharing is off. Enable GPS, App usage, or HERE road intelligence in the app.")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -124,8 +153,8 @@ class SmartFleetService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (shareGps && !hasLocationPermission()) {
-            saveStatus("GPS sharing is enabled, but location permission is missing")
+        if ((shareGps || shareRoad) && !hasLocationPermission()) {
+            saveStatus("Location permission is required for GPS or HERE road intelligence")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -137,7 +166,9 @@ class SmartFleetService : Service() {
 
         tracker.reset()
         connectLoop()
-        usageLoop()
+        if (shareUsage) usageLoop()
+        if (shareRoad) startRoadHeartbeat()
+        if (shareGps || shareRoad) startLocation()
         saveStatus("Searching for SmartFleet-" + carNumber)
         return START_STICKY
     }
@@ -146,31 +177,34 @@ class SmartFleetService : Service() {
         val preferences = getSharedPreferences(PREFS, MODE_PRIVATE)
         shareGps = preferences.getBoolean(KEY_SHARE_GPS, false)
         shareUsage = preferences.getBoolean(KEY_SHARE_USAGE, false)
+        shareRoad = preferences.getBoolean(KEY_SHARE_ROAD, false)
     }
 
     private fun applySharingSettings() {
         readSharingSettings()
         startForegroundWithSharingTypes("Updating sharing settings")
-        if (shareGps && connected) {
+        if ((shareGps || shareRoad) && connected) {
             if (!hasLocationPermission()) {
-                saveStatus("GPS sharing is ON, but location permission is missing")
+                saveStatus("Location permission is required for GPS or HERE road intelligence")
             } else {
                 startLocation()
             }
         } else {
             stopLocation()
-            if (!shareGps) lastLocation = null
+            if (!shareGps && !shareRoad) lastLocation = null
         }
-        if (!shareGps && !shareUsage) {
+        if (!shareGps && !shareUsage && !shareRoad) {
             reconnectJob?.cancel()
             usageJob?.cancel()
+            roadHeartbeatJob?.cancel()
             ble.close()
             connected = false
             saveStatus("Sharing stopped • both data switches are OFF")
             stopSelf()
         } else {
-            if (shareGps && !hasLocationPermission()) {
-                saveStatus("GPS sharing paused • location permission required")
+            if (shareRoad) startRoadHeartbeat() else roadHeartbeatJob?.cancel()
+            if ((shareGps || shareRoad) && !hasLocationPermission()) {
+                saveStatus("Location sharing paused • location permission required")
             } else if (shareUsage && !UsageAccess.isGranted(this)) {
                 saveStatus("App usage sharing paused • Usage Access required")
             }
@@ -216,9 +250,136 @@ class SmartFleetService : Service() {
         }
     }
 
+    private fun collectRoadTraceAndResolve(location: Location) {
+        if (!shareRoad || !hereClient.isConfigured || roadLookupInFlight) return
+
+        val point = GeoPoint(location.latitude, location.longitude)
+        val previousPoint = roadTrace.lastOrNull()
+        if (previousPoint == null) {
+            roadTrace += point
+            return
+        }
+
+        val deltaLocation = Location("smartfleet-road-trace").apply {
+            latitude = previousPoint.latitude
+            longitude = previousPoint.longitude
+        }
+        val movementFromLastPoint = deltaLocation.distanceTo(location)
+        if (movementFromLastPoint >= 8f) {
+            roadTrace += point
+            if (roadTrace.size > 12) roadTrace.removeAt(0)
+        }
+
+        if (roadTrace.size < 2) return
+        val now = System.currentTimeMillis()
+        val previousLookup = lastRoadLookupLocation
+        val distanceSinceLookup = previousLookup?.distanceTo(location) ?: run {
+            val first = roadTrace.first()
+            Location("smartfleet-road-start").apply {
+                latitude = first.latitude
+                longitude = first.longitude
+            }.distanceTo(location)
+        }
+        val headingChanged = previousLookup != null &&
+            location.hasBearing() && previousLookup.hasBearing() &&
+            headingDifference(location.bearing, previousLookup.bearing) >= 45f
+        val cooldownElapsed = now - lastRoadLookupAt >= ROAD_LOOKUP_COOLDOWN_MS
+        if (!cooldownElapsed || (distanceSinceLookup < ROAD_LOOKUP_MOVEMENT_METERS && !headingChanged)) return
+
+        val cacheKey = String.format(
+            java.util.Locale.US, "%.3f,%.3f",
+            location.latitude, location.longitude
+        )
+        val cached = roadCache[cacheKey]
+        if (cached != null && now - cached.second <= ROAD_CACHE_TTL_MS) {
+            lastRoadResult = cached.first
+            lastRoadResultAt = cached.second
+            lastRoadLookupLocation = Location(location)
+            lastRoadLookupAt = now
+            sendRoadContext(location)
+            return
+        }
+
+        lastRoadLookupLocation = Location(location)
+        lastRoadLookupAt = now
+        val traceSnapshot = roadTrace.toList()
+        roadLookupInFlight = true
+        scope.launch {
+            try {
+                val result = hereClient.resolveApplicableSpeedLimit(traceSnapshot)
+                if (result != null) {
+                    lastRoadResult = result
+                    lastRoadResultAt = System.currentTimeMillis()
+                    roadCache[cacheKey] = result to lastRoadResultAt
+                    while (roadCache.size > 64) roadCache.remove(roadCache.keys.first())
+                    val preferences = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    preferences.edit()
+                        .putInt(KEY_HERE_LIMIT_KMH, result.speedLimitKmh)
+                        .putString(KEY_HERE_ROAD_NAME, result.roadName.orEmpty())
+                        .putString(KEY_HERE_ROAD_TYPE, result.roadType.orEmpty())
+                        .putBoolean(KEY_HERE_STALE, false)
+                        .apply()
+                    saveStatus(
+                        "HERE: " + result.speedLimitKmh + " km/h" +
+                            (result.roadName?.let { " • " + it } ?: "")
+                    )
+                } else if (lastRoadResult == null) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putBoolean(KEY_HERE_STALE, true).apply()
+                    saveStatus("HERE has no mapped speed limit • using unknown fallback")
+                }
+                sendRoadContext(location)
+            } catch (exception: Exception) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(KEY_HERE_STALE, true).apply()
+                saveStatus("HERE lookup unavailable • retaining last result as stale")
+                sendRoadContext(location)
+            } finally {
+                roadLookupInFlight = false
+            }
+        }
+    }
+
+    private fun headingDifference(a: Float, b: Float): Float {
+        val difference = kotlin.math.abs(a - b) % 360f
+        return kotlin.math.min(difference, 360f - difference)
+    }
+
+    private fun startRoadHeartbeat() {
+        if (roadHeartbeatJob?.isActive == true || !shareRoad) return
+        roadHeartbeatJob = scope.launch {
+            while (isActive) {
+                if (connected && shareRoad) sendRoadContext(lastLocation)
+                delay(ROAD_CONTEXT_HEARTBEAT_MS)
+            }
+        }
+    }
+
+    private fun sendRoadContext(location: Location?) {
+        if (!connected || !shareRoad) return
+        val result = lastRoadResult
+        val stale = result == null || System.currentTimeMillis() - lastRoadResultAt > ROAD_STALE_AFTER_MS
+        val limit = if (stale) 0 else result?.speedLimitKmh ?: 0
+        val currentSpeedKmh = if (location != null && location.hasSpeed() && location.accuracy <= 25f)
+            location.speed * 3.6f else null
+        val overspeed = !stale && currentSpeedKmh != null && currentSpeedKmh > limit
+        val packet = RoadContextPacket(
+            speedLimitKmh = limit,
+            limitSource = if (stale) 0 else 1,
+            inRestrictedZone = false,
+            overspeedWarning = overspeed,
+            staleData = stale,
+            sequenceId = roadSequence
+        )
+        ble.sendRoadContext(packet.toByteArray())
+        roadSequence = (roadSequence + 1) and 0xFF
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(KEY_HERE_STALE, stale).apply()
+    }
+
     @Suppress("MissingPermission")
     private fun startLocation() {
-        if (locationStarted || !shareGps || !hasLocationPermission()) return
+        if (locationStarted || (!shareGps && !shareRoad) || !hasLocationPermission()) return
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
             .setMinUpdateIntervalMillis(1_000L)
             .setWaitForAccurateLocation(false)
@@ -244,7 +405,7 @@ class SmartFleetService : Service() {
         val notification = notification(message)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (shareGps && hasLocationPermission()) {
+            if ((shareGps || shareRoad) && hasLocationPermission()) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             }
             startForeground(NOTIFICATION_ID, notification, types)
@@ -280,6 +441,7 @@ class SmartFleetService : Service() {
     override fun onDestroy() {
         reconnectJob?.cancel()
         usageJob?.cancel()
+        roadHeartbeatJob?.cancel()
         stopLocation()
         if (::ble.isInitialized) ble.close()
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -299,10 +461,20 @@ class SmartFleetService : Service() {
         const val KEY_STATUS = "service_status"
         const val KEY_SHARE_GPS = "share_gps"
         const val KEY_SHARE_USAGE = "share_usage"
+        const val KEY_SHARE_ROAD = "share_road"
+        const val KEY_HERE_LIMIT_KMH = "here_limit_kmh"
+        const val KEY_HERE_ROAD_NAME = "here_road_name"
+        const val KEY_HERE_ROAD_TYPE = "here_road_type"
+        const val KEY_HERE_STALE = "here_stale"
         const val KEY_SERVICE_ACTIVE = "service_active"
         const val KEY_DARK_MODE = "dark_mode"
         const val ACTION_UPDATE_SETTINGS = "com.smartfleet.driver.UPDATE_SHARING_SETTINGS"
         private const val CHANNEL = "smart_fleet_sharing"
         private const val NOTIFICATION_ID = 10
+        private const val ROAD_LOOKUP_MOVEMENT_METERS = 35f
+        private const val ROAD_LOOKUP_COOLDOWN_MS = 4_000L
+        private const val ROAD_CACHE_TTL_MS = 10 * 60 * 1_000L
+        private const val ROAD_STALE_AFTER_MS = 30_000L
+        private const val ROAD_CONTEXT_HEARTBEAT_MS = 2_500L
     }
 }
