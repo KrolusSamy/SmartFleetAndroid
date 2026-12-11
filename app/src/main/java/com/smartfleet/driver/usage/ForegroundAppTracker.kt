@@ -15,7 +15,11 @@ class ForegroundAppTracker(private val context: Context) {
     private val allowedPackages = setOf(
         "com.google.android.apps.maps", "com.waze", "com.google.android.projection.gearhead",
         "com.smartfleet.driver", "com.android.systemui", "com.android.launcher3",
-        "com.google.android.inputmethod.latin"
+        "com.google.android.inputmethod.latin", "com.miui.home",
+        "com.mi.android.globallauncher", "com.huawei.android.launcher",
+        "com.sec.android.app.launcher", "com.oppo.launcher",
+        "com.coloros.launcher", "com.vivo.launcher",
+        "com.google.android.apps.nexuslauncher", "com.transsion.XOSLauncher"
     )
 
     fun reset(now: Long = System.currentTimeMillis()) {
