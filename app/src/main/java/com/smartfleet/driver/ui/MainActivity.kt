@@ -37,7 +37,10 @@ class MainActivity : AppCompatActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { refreshStatus() }
+    ) {
+        refreshStatus()
+        updateRunningService()
+    }
 
     private val refreshRunnable = object : Runnable {
         override fun run() {
