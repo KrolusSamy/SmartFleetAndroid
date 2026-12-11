@@ -24,6 +24,8 @@
 
 The GitHub Actions run built the `app-debug.apk` artifact successfully from the commit above. Open the Actions run and download the artifact named `smartfleet-driver-debug-apk`.
 
+> **Documentation note:** the root `README.md` and the original `docs/ANDROID_APP_GUIDE.md` / `docs/BLE_PROTOCOL.md` contain the broader target design and some earlier implementation claims. For the exact state of this 1.1.0 build, use this handoff together with the current Kotlin source. In particular, the current `BleManager.kt` is send-only: it does not currently subscribe to LIVE/EVENT or write DRIVER, even though those are required by the full product protocol.
+
 ---
 
 ## 2. Full-system architecture from the project brief
