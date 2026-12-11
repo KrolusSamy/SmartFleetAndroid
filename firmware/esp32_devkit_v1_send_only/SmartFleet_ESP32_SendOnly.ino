@@ -23,6 +23,45 @@ class ServerCallbacks : public NimBLEServerCallbacks {
   }
 };
 
+// Extract a JSON string field and decode common escaped characters.
+String getJsonStringField(const String& json, const char* fieldName) {
+  const String key = String("\"") + fieldName + "\"";
+  const int keyPosition = json.indexOf(key);
+  if (keyPosition < 0) return "";
+
+  const int colonPosition = json.indexOf(':', keyPosition + key.length());
+  if (colonPosition < 0) return "";
+
+  const int quotePosition = json.indexOf('"', colonPosition + 1);
+  if (quotePosition < 0) return "";
+
+  String result;
+  bool escaped = false;
+  for (int i = quotePosition + 1; i < json.length(); ++i) {
+    const char ch = json[i];
+
+    if (escaped) {
+      switch (ch) {
+        case '"': result += '"'; break;
+        case '\\': result += '\\'; break;
+        case '/': result += '/'; break;
+        case 'n': result += '\n'; break;
+        case 'r': result += '\r'; break;
+        case 't': result += '\t'; break;
+        default: result += ch; break;
+      }
+      escaped = false;
+    } else if (ch == '\\') {
+      escaped = true;
+    } else if (ch == '"') {
+      return result;
+    } else {
+      result += ch;
+    }
+  }
+  return "";
+}
+
 class IncomingWriteCallbacks : public NimBLECharacteristicCallbacks {
   void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
     const std::string value = characteristic->getValue();
@@ -36,11 +75,18 @@ class IncomingWriteCallbacks : public NimBLECharacteristicCallbacks {
       Serial.println();
       Serial.println("----------------------------------------");
     } else if (uuid == NimBLEUUID(PHONE_USAGE_UUID).toString()) {
-      Serial.println();
-      Serial.printf("[RX PHONE_USAGE] %u bytes\n", static_cast<unsigned>(value.size()));
-      Serial.write(reinterpret_cast<const uint8_t*>(value.data()), value.size());
-      Serial.println();
-      Serial.println("----------------------------------------");
+      const String json = String(value.c_str());
+      String appName = getJsonStringField(json, "label");
+
+      // Fall back to the package name if Android did not provide an app label.
+      if (appName.length() == 0) {
+        appName = getJsonStringField(json, "app");
+      }
+
+      // Print only the app name, by itself, on one line.
+      if (appName.length() > 0) {
+        Serial.println(appName);
+      }
     }
   }
 };
