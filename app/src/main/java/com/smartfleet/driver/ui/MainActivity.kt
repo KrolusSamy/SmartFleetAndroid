@@ -57,7 +57,7 @@ class MainActivity : AppCompatActivity() {
         hint = hintText
         setText(value)
         textSize = 16f
-        singleLine = true
+        isSingleLine = true
     }
 
     private fun requestRuntimePermissions() {
