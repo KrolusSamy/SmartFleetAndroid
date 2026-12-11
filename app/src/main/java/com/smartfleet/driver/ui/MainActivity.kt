@@ -273,8 +273,8 @@ class MainActivity : AppCompatActivity() {
         val bluetoothGranted = hasBluetoothPermissions()
         val usageGranted = UsageAccess.isGranted(this)
         permissionSummary.text = "Bluetooth: " + granted(bluetoothGranted) +
-            "\nLocation: " + if (gpsSwitch.isChecked) granted(locationGranted) else "Not required (GPS sharing OFF)" +
-            "\nUsage Access: " + if (usageSwitch.isChecked) granted(usageGranted) else "Not required (App usage OFF)"
+            "\nLocation: " + (if (gpsSwitch.isChecked) granted(locationGranted) else "Not required (GPS sharing OFF)") +
+            "\nUsage Access: " + (if (usageSwitch.isChecked) granted(usageGranted) else "Not required (App usage OFF)")
 
         val status = prefs.getString(SmartFleetService.KEY_STATUS, "Not connected") ?: "Not connected"
         connectionTitle.text = when {
@@ -374,7 +374,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::connectionTitle.isInitialized) refreshStatus()
+        if (::connectionTitle.isInitialized) {
+            refreshStatus()
+            updateRunningService()
+        }
     }
 
     override fun onDestroy() {
