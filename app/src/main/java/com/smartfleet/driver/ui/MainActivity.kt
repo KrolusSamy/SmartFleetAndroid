@@ -77,7 +77,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val brandIcon = android.widget.ImageView(this).apply {
-            setImageResource(com.smartfleet.driver.R.drawable.smartfleet_launcher)
+            setImageResource(com.smartfleet.driver.R.drawable.ic_smartfleet_foreground)
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         }
         header.addView(brandIcon, LinearLayout.LayoutParams(dp(48), dp(48)))
