@@ -131,6 +131,7 @@ class SmartFleetService : Service() {
 
     private fun applySharingSettings() {
         readSharingSettings()
+        startForegroundWithSharingTypes("Updating sharing settings")
         if (shareGps && connected) {
             if (!hasLocationPermission()) {
                 saveStatus("GPS sharing is ON, but location permission is missing")
@@ -219,7 +220,9 @@ class SmartFleetService : Service() {
         val notification = notification(message)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (shareGps) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            if (shareGps && hasLocationPermission()) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
             startForeground(NOTIFICATION_ID, notification, types)
         } else {
             startForeground(NOTIFICATION_ID, notification)
