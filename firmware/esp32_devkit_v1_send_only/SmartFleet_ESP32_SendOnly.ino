@@ -9,6 +9,8 @@ static const char* CAR_NUMBER = "NU-001"; // Must match the vehicle number in Sm
 static const char* SERVICE_UUID = "6e3c0001-8b7a-4c1d-9f2e-5a3b1c0d5f01";
 static const char* GPS_UUID = "6e3c0003-8b7a-4c1d-9f2e-5a3b1c0d5f01";
 static const char* PHONE_USAGE_UUID = "6e3c0007-8b7a-4c1d-9f2e-5a3b1c0d5f01";
+// Prototype road-context UUID. Match this in the ESP32-C6 production GATT server.
+static const char* ROAD_CONTEXT_UUID = "6e3c0008-8b7a-4c1d-9f2e-5a3b1c0d5f01";
 
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
@@ -74,6 +76,35 @@ class IncomingWriteCallbacks : public NimBLECharacteristicCallbacks {
       Serial.write(reinterpret_cast<const uint8_t*>(value.data()), value.size());
       Serial.println();
       Serial.println("----------------------------------------");
+    } else if (uuid == NimBLEUUID(ROAD_CONTEXT_UUID).toString()) {
+      if (value.size() != 5) {
+        Serial.println("[RX ROAD_CONTEXT] Invalid packet length");
+        return;
+      }
+      const uint16_t limitKmh =
+          static_cast<uint8_t>(value[0]) |
+          (static_cast<uint16_t>(static_cast<uint8_t>(value[1])) << 8);
+      const uint8_t source = static_cast<uint8_t>(value[2]);
+      const uint8_t flags = static_cast<uint8_t>(value[3]);
+      const uint8_t sequence = static_cast<uint8_t>(value[4]);
+
+      Serial.print("[ROAD] ");
+      if (limitKmh == 0) Serial.print("Speed limit: UNKNOWN");
+      else {
+        Serial.print("Speed limit: ");
+        Serial.print(limitKmh);
+        Serial.print(" km/h");
+      }
+      Serial.print(" | source=");
+      Serial.print(source);
+      Serial.print(" | restricted=");
+      Serial.print((flags & 0x01) ? "YES" : "NO");
+      Serial.print(" | overspeed=");
+      Serial.print((flags & 0x02) ? "YES" : "NO");
+      Serial.print(" | stale=");
+      Serial.print((flags & 0x04) ? "YES" : "NO");
+      Serial.print(" | seq=");
+      Serial.println(sequence);
     } else if (uuid == NimBLEUUID(PHONE_USAGE_UUID).toString()) {
       const String json = String(value.c_str());
       const String eventType = getJsonStringField(json, "type");
@@ -130,6 +161,11 @@ void setup() {
     PHONE_USAGE_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
   );
   phoneUsage->setCallbacks(writeCallbacks);
+
+  NimBLECharacteristic* roadContext = service->createCharacteristic(
+    ROAD_CONTEXT_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
+  );
+  roadContext->setCallbacks(writeCallbacks);
 
   service->start();
 
