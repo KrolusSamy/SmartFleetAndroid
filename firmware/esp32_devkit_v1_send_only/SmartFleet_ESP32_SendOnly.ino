@@ -1,0 +1,103 @@
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+
+// SmartFleet one-way BLE bench receiver for ESP32 DevKit V1.
+// The phone writes GPS and PHONE_USAGE JSON to this ESP32.
+// This firmware sends NO LIVE data, events, notifications, or reads to the phone.
+
+static const char* CAR_NUMBER = "NU-001"; // Must match the vehicle number in SmartFleet Driver.
+static const char* SERVICE_UUID = "6e3c0001-8b7a-4c1d-9f2e-5a3b1c0d5f01";
+static const char* GPS_UUID = "6e3c0003-8b7a-4c1d-9f2e-5a3b1c0d5f01";
+static const char* PHONE_USAGE_UUID = "6e3c0007-8b7a-4c1d-9f2e-5a3b1c0d5f01";
+
+class ServerCallbacks : public NimBLEServerCallbacks {
+  void onConnect(NimBLEServer*, NimBLEConnInfo&) override {
+    Serial.println();
+    Serial.println("[BLE] SmartFleet Android connected.");
+    Serial.println("[BLE] Direction: PHONE -> ESP32 only.");
+  }
+
+  void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
+    Serial.println("[BLE] Phone disconnected. Restarting advertisement...");
+    NimBLEDevice::startAdvertising();
+  }
+};
+
+class IncomingWriteCallbacks : public NimBLECharacteristicCallbacks {
+  void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo&) override {
+    const std::string value = characteristic->getValue();
+    if (value.empty()) return;
+
+    const std::string uuid = characteristic->getUUID().toString();
+    if (uuid == NimBLEUUID(GPS_UUID).toString()) {
+      Serial.println();
+      Serial.printf("[RX GPS] %u bytes\n", static_cast<unsigned>(value.size()));
+      Serial.write(reinterpret_cast<const uint8_t*>(value.data()), value.size());
+      Serial.println();
+      Serial.println("----------------------------------------");
+    } else if (uuid == NimBLEUUID(PHONE_USAGE_UUID).toString()) {
+      Serial.println();
+      Serial.printf("[RX PHONE_USAGE] %u bytes\n", static_cast<unsigned>(value.size()));
+      Serial.write(reinterpret_cast<const uint8_t*>(value.data()), value.size());
+      Serial.println();
+      Serial.println("----------------------------------------");
+    }
+  }
+};
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+
+  const String deviceName = String("SmartFleet-") + CAR_NUMBER;
+  NimBLEDevice::init(deviceName.c_str());
+  NimBLEDevice::setMTU(517);
+
+  NimBLEServer* server = NimBLEDevice::createServer();
+  server->setCallbacks(new ServerCallbacks());
+
+  NimBLEService* service = server->createService(SERVICE_UUID);
+  IncomingWriteCallbacks* writeCallbacks = new IncomingWriteCallbacks();
+
+  // Phone -> ESP32 only. No READ or NOTIFY properties are exposed.
+  NimBLECharacteristic* gps = service->createCharacteristic(
+    GPS_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
+  );
+  gps->setCallbacks(writeCallbacks);
+
+  NimBLECharacteristic* phoneUsage = service->createCharacteristic(
+    PHONE_USAGE_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
+  );
+  phoneUsage->setCallbacks(writeCallbacks);
+
+  service->start();
+
+  // Advertise the service in the primary packet and full name in scan response.
+  NimBLEAdvertisementData advertisementData;
+  advertisementData.addServiceUUID(NimBLEUUID(SERVICE_UUID));
+
+  NimBLEAdvertisementData scanResponseData;
+  scanResponseData.setName(deviceName.c_str());
+
+  NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
+  advertising->setAdvertisementData(advertisementData);
+  advertising->setScanResponseData(scanResponseData);
+  const bool started = advertising->start();
+
+  Serial.println("========================================");
+  Serial.println(" SmartFleet ESP32 DevKit V1 - SEND ONLY");
+  Serial.println("========================================");
+  Serial.print("[BLE] Device name: ");
+  Serial.println(deviceName);
+  Serial.print("[BLE] Service UUID: ");
+  Serial.println(SERVICE_UUID);
+  Serial.print("[BLE] Advertising started: ");
+  Serial.println(started ? "YES" : "NO");
+  Serial.println("[BLE] Waiting for phone GPS and PHONE_USAGE writes...");
+  Serial.println("[BLE] No vehicle data is sent back to the phone.");
+}
+
+void loop() {
+  // Passive receiver: the Android app controls which data it sends.
+  delay(20);
+}
