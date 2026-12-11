@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.location.Location
 import android.os.Build
 import android.os.IBinder
@@ -37,12 +38,9 @@ class SmartFleetService : Service() {
     private lateinit var ble: BleManager
     private lateinit var tracker: ForegroundAppTracker
     private var connected = false
-    @Volatile private var carMoving = false
+    @Volatile private var shareGps = false
+    @Volatile private var shareUsage = false
     private var carNumber = "NU-001"
-    private var driverId = ""
-    private var driverName = ""
-    private var minSpeed = 10.0
-    private var lastSpeed = 0.0
     private var lastLocation: Location? = null
     private var reconnectJob: Job? = null
     private var usageJob: Job? = null
@@ -52,58 +50,118 @@ class SmartFleetService : Service() {
         override fun onLocationResult(result: LocationResult) {
             val location = result.lastLocation ?: return
             lastLocation = location
-            if (connected && location.accuracy <= 25f) ble.sendGps(GpsPayload.from(location))
+            if (connected && shareGps && location.accuracy <= 25f) {
+                ble.sendGps(GpsPayload.from(location))
+            }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, notification("Preparing Smart Fleet"))
+        readSharingSettings()
+        startForegroundWithSharingTypes("Preparing one-way sharing")
         tracker = ForegroundAppTracker(this)
         ble = BleManager(
             context = this,
-            onStatus = { updateNotification(it); saveStatus(it) },
-            onLive = { live ->
-                val state = live.optString("st", "")
-                lastSpeed = live.optDouble("spd", 0.0)
-                minSpeed = getSharedPreferences(PREFS, MODE_PRIVATE).getFloat(KEY_MIN_SPEED, 10f).toDouble()
-                val wasMoving = carMoving
-                carMoving = state == "DRIVE" && lastSpeed >= minSpeed
-                if (wasMoving != carMoving) tracker.reset()
-                saveStatus("${if (carMoving) "Driving" else state.ifBlank { "Connected" }} • ${lastSpeed.toInt()} km/h")
+            onStatus = { message ->
+                saveStatus(message)
+                updateNotification(message)
             },
-            onEvent = { event -> handleCarEvent(event) },
             onConnection = { isConnected ->
                 connected = isConnected
-                if (isConnected) startLocation() else {
-                    carMoving = false
-                    tracker.reset()
+                if (isConnected) {
+                    if (shareGps) startLocation()
+                    saveStatus("Connected to " + carNumber + " • phone → ESP32 only")
+                    updateNotification("Connected to " + carNumber)
+                } else {
                     stopLocation()
                     lastLocation = null
+                    saveStatus("Searching for SmartFleet-" + carNumber)
+                    updateNotification("Searching for SmartFleet-" + carNumber)
                 }
-                updateNotification(if (isConnected) "Connected to $carNumber" else "Searching for $carNumber")
             }
         )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_UPDATE_SETTINGS) {
+            applySharingSettings()
+            return START_STICKY
+        }
+
         carNumber = intent?.getStringExtra(EXTRA_CAR_NUMBER)
-            ?: getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_CAR, "NU-001") ?: "NU-001"
-        driverId = intent?.getStringExtra(EXTRA_DRIVER_ID).orEmpty()
-        driverName = intent?.getStringExtra(EXTRA_DRIVER_NAME).orEmpty()
-        if (!hasLocationPermission()) { saveStatus("Location permission missing"); stopSelf(); return START_NOT_STICKY }
-        if (!hasBluetoothPermissions()) { saveStatus("Bluetooth permission missing"); stopSelf(); return START_NOT_STICKY }
+            ?: getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_CAR, "NU-001")
+            ?: "NU-001"
+        applySharingSettings()
+
+        if (!shareGps && !shareUsage) {
+            saveStatus("Sharing is off. Enable GPS or App usage in the app.")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!hasBluetoothPermissions()) {
+            saveStatus("Bluetooth permission missing")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (shareGps && !hasLocationPermission()) {
+            saveStatus("GPS sharing is enabled, but location permission is missing")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (shareUsage && !UsageAccess.isGranted(this)) {
+            saveStatus("App usage sharing is enabled, but Usage Access is missing")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        tracker.reset()
         connectLoop()
         usageLoop()
+        saveStatus("Searching for SmartFleet-" + carNumber)
         return START_STICKY
+    }
+
+    private fun readSharingSettings() {
+        val preferences = getSharedPreferences(PREFS, MODE_PRIVATE)
+        shareGps = preferences.getBoolean(KEY_SHARE_GPS, false)
+        shareUsage = preferences.getBoolean(KEY_SHARE_USAGE, false)
+    }
+
+    private fun applySharingSettings() {
+        readSharingSettings()
+        if (shareGps && connected) {
+            if (!hasLocationPermission()) {
+                saveStatus("GPS sharing is ON, but location permission is missing")
+            } else {
+                startLocation()
+            }
+        } else {
+            stopLocation()
+            if (!shareGps) lastLocation = null
+        }
+        if (!shareGps && !shareUsage) {
+            reconnectJob?.cancel()
+            usageJob?.cancel()
+            ble.close()
+            connected = false
+            saveStatus("Sharing stopped • both data switches are OFF")
+            stopSelf()
+        } else {
+            if (shareGps && !hasLocationPermission()) {
+                saveStatus("GPS sharing paused • location permission required")
+            } else if (shareUsage && !UsageAccess.isGranted(this)) {
+                saveStatus("App usage sharing paused • Usage Access required")
+            }
+        }
     }
 
     private fun connectLoop() {
         reconnectJob?.cancel()
         reconnectJob = scope.launch {
             while (isActive) {
-                if (!connected) ble.scanAndConnect("SmartFleet-$carNumber", driverId, driverName)
+                if (!connected) ble.scanAndConnect("SmartFleet-" + carNumber)
                 delay(10_000L)
             }
         }
@@ -113,7 +171,7 @@ class SmartFleetService : Service() {
         usageJob?.cancel()
         usageJob = scope.launch {
             while (isActive) {
-                if (connected && carMoving && UsageAccess.isGranted(this@SmartFleetService)) {
+                if (connected && shareUsage && UsageAccess.isGranted(this@SmartFleetService)) {
                     tracker.poll().forEach { item ->
                         val json = JSONObject()
                             .put("car", carNumber)
@@ -124,7 +182,6 @@ class SmartFleetService : Service() {
                             .put("category", item.category)
                             .put("dur", item.durationSeconds)
                             .put("t", item.endedAtMillis / 1000L)
-                            .put("spd", lastSpeed)
                         lastLocation?.let { json.put("lat", it.latitude).put("lon", it.longitude) }
                         ble.sendPhoneUsage(json.toString().toByteArray(Charsets.UTF_8))
                     }
@@ -136,7 +193,7 @@ class SmartFleetService : Service() {
 
     @Suppress("MissingPermission")
     private fun startLocation() {
-        if (locationStarted || !hasLocationPermission()) return
+        if (locationStarted || !shareGps || !hasLocationPermission()) return
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
             .setMinUpdateIntervalMillis(1_000L)
             .setWaitForAccurateLocation(false)
@@ -151,38 +208,39 @@ class SmartFleetService : Service() {
         locationStarted = false
     }
 
-    private fun handleCarEvent(event: JSONObject) {
-        val type = event.optString("type", "")
-        if (type == "CRASH" || type == "ROLLOVER") {
-            val manager = getSystemService(NotificationManager::class.java)
-            manager.notify(CRASH_NOTIFICATION_ID, NotificationCompat.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
-                .setContentTitle("Smart Fleet emergency event")
-                .setContentText("$type detected. Check the driver immediately.")
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setAutoCancel(true).build())
-        }
-    }
+    private fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    private fun hasLocationPermission() = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     private fun hasBluetoothPermissions(): Boolean = Build.VERSION.SDK_INT < 31 ||
         (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
          ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)
 
+    private fun startForegroundWithSharingTypes(message: String) {
+        val notification = notification(message)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (shareGps) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            startForeground(NOTIFICATION_ID, notification, types)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL, "Smart Fleet tracking", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL, "Smart Fleet sharing", NotificationManager.IMPORTANCE_LOW)
             )
         }
     }
 
-    private fun notification(message: String): Notification = NotificationCompat.Builder(this, CHANNEL)
-        .setContentTitle("Smart Fleet")
-        .setContentText(message)
-        .setSmallIcon(android.R.drawable.ic_menu_mylocation)
-        .setOngoing(true)
-        .build()
+    private fun notification(message: String): Notification =
+        NotificationCompat.Builder(this, CHANNEL)
+            .setContentTitle("Smart Fleet • Sharing")
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setOngoing(true)
+            .build()
 
     private fun updateNotification(message: String) {
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
@@ -196,7 +254,11 @@ class SmartFleetService : Service() {
         reconnectJob?.cancel()
         usageJob?.cancel()
         stopLocation()
-        ble.close()
+        if (::ble.isInitialized) ble.close()
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(KEY_SERVICE_ACTIVE, false)
+            .putString(KEY_STATUS, "Sharing stopped")
+            .apply()
         scope.cancel()
         super.onDestroy()
     }
@@ -205,14 +267,14 @@ class SmartFleetService : Service() {
 
     companion object {
         const val EXTRA_CAR_NUMBER = "car_number"
-        const val EXTRA_DRIVER_ID = "driver_id"
-        const val EXTRA_DRIVER_NAME = "driver_name"
         const val PREFS = "smart_fleet_settings"
         const val KEY_CAR = "car_number"
         const val KEY_STATUS = "service_status"
-        const val KEY_MIN_SPEED = "min_speed"
-        private const val CHANNEL = "smart_fleet_tracking"
+        const val KEY_SHARE_GPS = "share_gps"
+        const val KEY_SHARE_USAGE = "share_usage"
+        const val KEY_SERVICE_ACTIVE = "service_active"
+        const val ACTION_UPDATE_SETTINGS = "com.smartfleet.driver.UPDATE_SHARING_SETTINGS"
+        private const val CHANNEL = "smart_fleet_sharing"
         private const val NOTIFICATION_ID = 10
-        private const val CRASH_NOTIFICATION_ID = 11
     }
 }
