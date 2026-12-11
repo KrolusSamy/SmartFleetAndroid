@@ -195,18 +195,23 @@ class SmartFleetService : Service() {
                     tracker.poll().forEach { item ->
                         val json = JSONObject()
                             .put("car", carNumber)
-                            .put("type", "PHONE_USE")
-                            .put("kind", "app")
-                            .put("app", item.packageName)
-                            .put("label", item.appLabel)
-                            .put("category", item.category)
-                            .put("dur", item.durationSeconds)
+                            .put("type", item.type)
                             .put("t", item.endedAtMillis / 1000L)
+
+                        if (item.packageName.isNotBlank()) {
+                            json.put("kind", "app")
+                                .put("app", item.packageName)
+                                .put("label", item.appLabel)
+                                .put("category", item.category)
+                                .put("dur", item.durationSeconds)
+                                .put("start", item.startedAtMillis / 1000L)
+                        }
+
                         lastLocation?.let { json.put("lat", it.latitude).put("lon", it.longitude) }
                         ble.sendPhoneUsage(json.toString().toByteArray(Charsets.UTF_8))
                     }
                 }
-                delay(2_000L)
+                delay(1_000L)
             }
         }
     }
