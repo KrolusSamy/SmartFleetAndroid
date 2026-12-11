@@ -30,6 +30,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var themeButton: Button
     private lateinit var connectionTitle: TextView
     private lateinit var connectionDetail: TextView
+    private lateinit var roadLimitTitle: TextView
+    private lateinit var roadLimitDetail: TextView
     private lateinit var carInput: EditText
     private lateinit var gpsSwitch: SwitchCompat
     private lateinit var usageSwitch: SwitchCompat
@@ -129,6 +131,19 @@ class MainActivity : AppCompatActivity() {
         connectionCard.addView(connectionTitle)
         connectionCard.addView(connectionDetail)
         page.addView(connectionCard)
+        page.addView(gap(14))
+
+        page.addView(sectionTitle("ROAD INTELLIGENCE"))
+        val roadCard = card()
+        roadLimitTitle = text("Speed limit: unknown", 20, color("#F4F7FC"), true)
+        roadLimitDetail = text(
+            if (BuildConfig.HERE_API_KEY.isNotBlank()) "Waiting for a mapped road segment."
+            else "Add a HERE API key to enable road speed-limit lookup.",
+            12, color("#9BAAC0"), false
+        ).apply { setPadding(0, dp(5), 0, 0) }
+        roadCard.addView(roadLimitTitle)
+        roadCard.addView(roadLimitDetail)
+        page.addView(roadCard)
         page.addView(gap(18))
 
         page.addView(sectionTitle("VEHICLE"))
@@ -343,6 +358,24 @@ class MainActivity : AppCompatActivity() {
             else -> status
         }
         connectionDetail.text = status
+
+        val speedLimit = prefs.getInt(SmartFleetService.KEY_HERE_LIMIT_KMH, 0)
+        val roadName = prefs.getString(SmartFleetService.KEY_HERE_ROAD_NAME, "").orEmpty()
+        val roadType = prefs.getString(SmartFleetService.KEY_HERE_ROAD_TYPE, "").orEmpty()
+        val roadStale = prefs.getBoolean(SmartFleetService.KEY_HERE_STALE, true)
+        roadLimitTitle.text = if (speedLimit > 0) {
+            "Speed limit: " + speedLimit + " km/h" + if (roadStale) "  •  STALE" else ""
+        } else {
+            "Speed limit: unknown"
+        }
+        val roadDetails = listOf(roadName, roadType).filter { it.isNotBlank() }.joinToString(" • ")
+        roadLimitDetail.text = when {
+            roadDetails.isNotBlank() -> roadDetails
+            !BuildConfig.HERE_API_KEY.isNotBlank() -> "Add HERE_API_KEY to GitHub Actions secrets to enable HERE."
+            roadStale -> "No fresh road match yet. Move at least 35 m to request a new lookup."
+            else -> "Road attributes received."
+        }
+
         actionHint.text = if (prefs.getBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, false)) {
             "Sharing service is active. Switches below control each data stream."
         } else if (actionHint.text.isNullOrBlank()) {
