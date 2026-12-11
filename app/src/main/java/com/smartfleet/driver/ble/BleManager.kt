@@ -39,6 +39,7 @@ class BleManager(
 
     private var gps: BluetoothGattCharacteristic? = null
     private var phoneUsage: BluetoothGattCharacteristic? = null
+    private var roadContext: BluetoothGattCharacteristic? = null
     private val writes = ArrayDeque<PendingWrite>()
     private var writeInFlight = false
     private var targetName = ""
@@ -138,7 +139,8 @@ class BleManager(
 
             gps = service.getCharacteristic(BleProtocol.GPS)
             phoneUsage = service.getCharacteristic(BleProtocol.PHONE_USAGE)
-            if (gps == null && phoneUsage == null) {
+            roadContext = service.getCharacteristic(BleProtocol.ROAD_CONTEXT)
+            if (gps == null && phoneUsage == null && roadContext == null) {
                 onStatus("ESP32 has no outbound data characteristics")
                 g.disconnect()
                 return
@@ -148,6 +150,7 @@ class BleManager(
             val available = mutableListOf<String>()
             if (gps != null) available += "GPS"
             if (phoneUsage != null) available += "App usage"
+            if (roadContext != null) available += "HERE road context"
             onStatus("Connected • sending " + available.joinToString(" + ") + " to ESP32 only")
         }
 
@@ -208,9 +211,15 @@ class BleManager(
         }
     }
 
+    fun sendRoadContext(payload: ByteArray) {
+        val characteristic = roadContext ?: return
+        enqueue(characteristic, payload, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+    }
+
     private fun clearCharacteristics() {
         gps = null
         phoneUsage = null
+        roadContext = null
     }
 
     @SuppressLint("MissingPermission")
