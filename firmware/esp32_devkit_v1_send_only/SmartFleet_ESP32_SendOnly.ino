@@ -76,17 +76,33 @@ class IncomingWriteCallbacks : public NimBLECharacteristicCallbacks {
       Serial.println("----------------------------------------");
     } else if (uuid == NimBLEUUID(PHONE_USAGE_UUID).toString()) {
       const String json = String(value.c_str());
+      const String eventType = getJsonStringField(json, "type");
       String appName = getJsonStringField(json, "label");
 
-      // Fall back to the package name if Android did not provide an app label.
+      // Fall back to the package name when Android cannot resolve a readable label.
       if (appName.length() == 0) {
         appName = getJsonStringField(json, "app");
       }
 
-      // Print only the app name, by itself, on one line.
-      if (appName.length() > 0) {
+      if (eventType == "APP_OPEN") {
+        // One app name, by itself, immediately when the app opens.
+        if (appName.length() > 0) Serial.println(appName);
+      } else if (eventType == "APP_ACTIVE") {
+        // Heartbeat confirms the app is still foreground. Keep Serial Monitor uncluttered.
+      } else if (eventType == "APP_CLOSED") {
+        Serial.print("APP CLOSED: ");
+        Serial.println(appName.length() > 0 ? appName : "Unknown app");
+      } else if (eventType == "NO_APP_OPEN") {
+        Serial.println("NO APP OPEN");
+      } else if (eventType == "PHONE_CLOSED") {
+        Serial.println("PHONE CLOSED");
+      } else if (eventType == "PHONE_OPENED") {
+        Serial.println("PHONE OPENED");
+      } else if (appName.length() > 0) {
+        // Backward compatibility with the earlier PHONE_USE payload.
         Serial.println(appName);
       }
+    }
     }
   }
 };
