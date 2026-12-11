@@ -20,7 +20,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
-import com.smartfleet.driver.BuildConfig
 import com.smartfleet.driver.service.SmartFleetService
 import com.smartfleet.driver.usage.UsageAccess
 
@@ -137,13 +136,15 @@ class MainActivity : AppCompatActivity() {
         val roadCard = card()
         roadLimitTitle = text("Speed limit: unknown", 20, color("#F4F7FC"), true)
         roadLimitDetail = text(
-            if (BuildConfig.HERE_API_KEY.isNotBlank()) "Waiting for a mapped road segment."
-            else "Add a HERE API key to enable road speed-limit lookup.",
+            "Waiting for an OpenStreetMap road match. Only mapped posted limits are displayed.",
             12, color("#9BAAC0"), false
         ).apply { setPadding(0, dp(5), 0, 0) }
         roadCard.addView(roadLimitTitle)
         roadCard.addView(roadLimitDetail)
         page.addView(roadCard)
+        page.addView(text("Map data © OpenStreetMap contributors • Road matching by Valhalla", 10, color("#8091A8"), false).apply {
+            setPadding(dp(3), dp(7), 0, 0)
+        })
         page.addView(gap(18))
 
         page.addView(sectionTitle("VEHICLE"))
@@ -175,8 +176,8 @@ class MainActivity : AppCompatActivity() {
         }
         roadSwitch = SwitchCompat(this).apply {
             isChecked = prefs.getBoolean(SmartFleetService.KEY_SHARE_ROAD, false)
-            isEnabled = BuildConfig.HERE_API_KEY.isNotBlank()
-            contentDescription = "Share HERE road speed-limit context"
+            isEnabled = true
+            contentDescription = "Share OpenStreetMap road speed-limit context"
         }
         sharingCard.addView(switchRow(
             "GPS location",
@@ -191,16 +192,13 @@ class MainActivity : AppCompatActivity() {
         ))
         sharingCard.addView(divider())
         sharingCard.addView(switchRow(
-            "HERE road intelligence",
-            if (BuildConfig.HERE_API_KEY.isNotBlank())
-                "Resolve road speed limits and road class, then send compact context to ESP32."
-            else
-                "Not configured yet. Add HERE_API_KEY to GitHub repository Actions secrets.",
+            "OpenStreetMap road intelligence",
+            "Match your GPS trace to an OSM road. Send its posted speed limit when mapped; otherwise send an unknown limit.",
             roadSwitch
         ))
         page.addView(sharingCard)
         page.addView(gap(9))
-        page.addView(text("All sharing switches are OFF by default. HERE road intelligence also requires a HERE API key.", 12, color("#8091A8"), false))
+        page.addView(text("All sharing switches are OFF by default. Road lookup uses OpenStreetMap + Valhalla and does not require an API key.", 12, color("#8091A8"), false))
         page.addView(gap(20))
 
         page.addView(sectionTitle("ANDROID PERMISSIONS"))
@@ -284,12 +282,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if ((shareGps || shareRoad) && !hasLocationPermission()) {
-            actionHint.text = "Location permission is required for GPS or HERE road intelligence."
+            actionHint.text = "Location permission is required for GPS or road intelligence."
             requestRuntimePermissions()
-            return
-        }
-        if (shareRoad && BuildConfig.HERE_API_KEY.isBlank()) {
-            actionHint.text = "HERE is not configured. Add HERE_API_KEY to GitHub Actions secrets and install the rebuilt APK."
             return
         }
         if (shareUsage && !UsageAccess.isGranted(this)) {
@@ -347,7 +341,7 @@ class MainActivity : AppCompatActivity() {
         val usageGranted = UsageAccess.isGranted(this)
         permissionSummary.text = "Bluetooth: " + granted(bluetoothGranted) +
             "\nLocation: " + (if (gpsSwitch.isChecked || roadSwitch.isChecked) granted(locationGranted) else "Not required (GPS sharing OFF)") +
-            "\nHERE API: " + (if (BuildConfig.HERE_API_KEY.isNotBlank()) "Configured" else "Not configured") +
+            "\nRoad lookup: OpenStreetMap + Valhalla (no API key)" +
             "\nUsage Access: " + (if (usageSwitch.isChecked) granted(usageGranted) else "Not required (App usage OFF)")
 
         val status = prefs.getString(SmartFleetService.KEY_STATUS, "Not connected") ?: "Not connected"
@@ -359,21 +353,21 @@ class MainActivity : AppCompatActivity() {
         }
         connectionDetail.text = status
 
-        val speedLimit = prefs.getInt(SmartFleetService.KEY_HERE_LIMIT_KMH, 0)
-        val roadName = prefs.getString(SmartFleetService.KEY_HERE_ROAD_NAME, "").orEmpty()
-        val roadType = prefs.getString(SmartFleetService.KEY_HERE_ROAD_TYPE, "").orEmpty()
-        val roadStale = prefs.getBoolean(SmartFleetService.KEY_HERE_STALE, true)
-        roadLimitTitle.text = if (speedLimit > 0) {
-            "Speed limit: " + speedLimit + " km/h" + if (roadStale) "  •  STALE" else ""
-        } else {
-            "Speed limit: unknown"
+        val speedLimit = prefs.getInt(SmartFleetService.KEY_ROAD_LIMIT_KMH, 0)
+        val roadName = prefs.getString(SmartFleetService.KEY_ROAD_NAME, "").orEmpty()
+        val roadType = prefs.getString(SmartFleetService.KEY_ROAD_CLASS, "").orEmpty()
+        val roadStale = prefs.getBoolean(SmartFleetService.KEY_ROAD_STALE, true)
+        roadLimitTitle.text = when {
+            speedLimit > 0 -> "Posted speed limit: " + speedLimit + " km/h" + if (roadStale) "  •  STALE" else ""
+            roadStale -> "Posted speed limit: unknown"
+            else -> "Posted speed limit: not mapped"
         }
         val roadDetails = listOf(roadName, roadType).filter { it.isNotBlank() }.joinToString(" • ")
         roadLimitDetail.text = when {
             roadDetails.isNotBlank() -> roadDetails
-            BuildConfig.HERE_API_KEY.isBlank() -> "Add HERE_API_KEY to GitHub Actions secrets to enable HERE."
             roadStale -> "No fresh road match yet. Move at least 35 m to request a new lookup."
-            else -> "Road attributes received."
+            speedLimit == 0 -> "The road was matched, but no posted speed limit is mapped in OSM."
+            else -> "OSM road attributes received."
         }
 
         actionHint.text = if (prefs.getBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, false)) {

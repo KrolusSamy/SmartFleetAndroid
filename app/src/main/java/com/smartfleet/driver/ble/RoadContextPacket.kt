@@ -1,10 +1,10 @@
 package com.smartfleet.driver.ble
 
 /**
- * Five-byte Android -> ESP32 road-context packet from the HERE integration note.
+ * Five-byte Android -> ESP32 road-context packet from the OpenStreetMap/Valhalla road-intelligence contract.
  *
- * byte 0..1: active speed limit in km/h, uint16 little-endian (0 = unknown/fallback)
- * byte 2:    limit source (0 = fallback, 1 = HERE, 2 = admin zone)
+ * byte 0..1: active speed limit in km/h, uint16 little-endian (0 = unknown (no mapped posted limit))
+ * byte 2:    limit source (0 = unknown, 1 = OSM posted maxspeed, 2 = admin zone)
  * byte 3:    flags bit0 restricted, bit1 overspeed, bit2 stale
  * byte 4:    rolling sequence number, 0..255
  */

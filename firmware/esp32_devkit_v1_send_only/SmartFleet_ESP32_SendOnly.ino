@@ -96,7 +96,9 @@ class IncomingWriteCallbacks : public NimBLECharacteristicCallbacks {
         Serial.print(" km/h");
       }
       Serial.print(" | source=");
-      Serial.print(source);
+      if (source == 1) Serial.print("OSM");
+      else if (source == 2) Serial.print("ADMIN");
+      else Serial.print("UNKNOWN");
       Serial.print(" | restricted=");
       Serial.print((flags & 0x01) ? "YES" : "NO");
       Serial.print(" | overspeed=");

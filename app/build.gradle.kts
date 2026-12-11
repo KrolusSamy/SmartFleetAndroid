@@ -3,11 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val hereApiKey = providers.gradleProperty("HERE_API_KEY")
-    .orElse(providers.environmentVariable("HERE_API_KEY"))
-    .getOrElse("")
-val escapedHereApiKey = hereApiKey.replace("\\", "\\\\").replace("\"", "\\\"")
-
 android {
     namespace = "com.smartfleet.driver"
     compileSdk = 35
@@ -20,9 +15,8 @@ android {
         applicationId = "com.smartfleet.driver"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
-        buildConfigField("String", "HERE_API_KEY", "\"$escapedHereApiKey\"")
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     compileOptions {

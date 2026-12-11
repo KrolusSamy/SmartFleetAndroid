@@ -33,8 +33,6 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build debug APK
-        env:
-          HERE_API_KEY: ${{ secrets.HERE_API_KEY }}
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
       - name: Upload APK artifact
