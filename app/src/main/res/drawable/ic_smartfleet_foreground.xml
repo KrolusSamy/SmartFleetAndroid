@@ -25,11 +25,11 @@
         android:pathData="M31,69 L45,69 L42,75 L29,75 Z M63,69 L77,69 L79,75 L66,75 Z" />
     <path
         android:fillColor="#06243A"
-        android:pathData="M37,78 L71,78 L68,81 L40,81 Z" />
+        android:pathData="M45,77 L63,77 L60,82 L48,82 Z" />
     <path
         android:fillColor="#16D6B3"
-        android:pathData="M54,82 C45.7,82 39,88.7 39,97 C39,105.3 45.7,112 54,112 C62.3,112 69,105.3 69,97 C69,88.7 62.3,82 54,82 Z" />
+        android:pathData="M54,68 C59.5,68 64,72.5 64,78 C64,83.5 59.5,88 54,88 C48.5,88 44,83.5 44,78 C44,72.5 48.5,68 54,68 Z" />
     <path
         android:fillColor="#F5FAFF"
-        android:pathData="M52,87 L62,96 L52,105 L49,102 L56,96 L49,90 Z" />
+        android:pathData="M52,70 L61,78 L52,86 L49,83 L56,78 L49,73 Z" />
 </vector>
