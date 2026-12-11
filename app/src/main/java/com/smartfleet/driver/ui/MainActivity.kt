@@ -3,9 +3,14 @@ package com.smartfleet.driver.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -13,99 +18,367 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import com.smartfleet.driver.service.SmartFleetService
 import com.smartfleet.driver.usage.UsageAccess
 
 class MainActivity : AppCompatActivity() {
-    private lateinit var status: TextView
+    private val prefs by lazy { getSharedPreferences(SmartFleetService.PREFS, MODE_PRIVATE) }
+    private lateinit var connectionTitle: TextView
+    private lateinit var connectionDetail: TextView
     private lateinit var carInput: EditText
-    private lateinit var driverIdInput: EditText
-    private lateinit var driverNameInput: EditText
+    private lateinit var gpsSwitch: SwitchCompat
+    private lateinit var usageSwitch: SwitchCompat
+    private lateinit var permissionSummary: TextView
+    private lateinit var actionHint: TextView
 
-    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refreshStatus() }
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { refreshStatus() }
+
+    private val refreshRunnable = object : Runnable {
+        override fun run() {
+            if (!isFinishing && ::connectionTitle.isInitialized) {
+                refreshStatus()
+                window.decorView.postDelayed(this, 1200L)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val root = LinearLayout(this).apply {
+        window.statusBarColor = Color.rgb(8, 16, 30)
+        window.navigationBarColor = Color.rgb(8, 16, 30)
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(color("#08101E"))
+        }
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(28), dp(22), dp(24))
+            setPadding(dp(20), dp(24), dp(20), dp(28))
         }
-        val title = TextView(this).apply { text = "SMART FLEET"; textSize = 27f; setTextColor(0xFF102A43.toInt()) }
-        val subtitle = TextView(this).apply { text = "Driver companion • ESP32-C6 BLE"; textSize = 15f }
-        status = TextView(this).apply { textSize = 16f; setPadding(0, dp(16), 0, dp(16)) }
-        carInput = field("Assigned car number", "NU-001")
-        driverIdInput = field("Driver ID (optional for bench test)", "")
-        driverNameInput = field("Driver name (optional)", "")
-        val permissions = Button(this).apply { text = "1. Grant location and Bluetooth permissions"; setOnClickListener { requestRuntimePermissions() } }
-        val usage = Button(this).apply { text = "2. Enable Usage Access"; setOnClickListener { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } }
-        val start = Button(this).apply { text = "START GPS + BLE + APP MONITORING"; setOnClickListener { startTracking() } }
-        val stop = Button(this).apply { text = "STOP TRACKING"; setOnClickListener { stopService(Intent(this@MainActivity, SmartFleetService::class.java)); status.text = "Tracking stopped"; refreshStatus() } }
-        val note = TextView(this).apply {
-            text = "Privacy: GPS and app-usage monitoring run only after you start sharing. App usage is reported only while the ESP32 is connected and LIVE reports DRIVE at or above 10 km/h."
-            textSize = 13f
-            setPadding(0, dp(18), 0, 0)
+        scroll.addView(page)
+
+        val eyebrow = text("SMART FLEET  /  DRIVER", 12, color("#42D6B2"), true).apply {
+            letterSpacing = 0.14f
         }
-        root.addView(title); root.addView(subtitle); root.addView(status)
-        root.addView(carInput); root.addView(driverIdInput); root.addView(driverNameInput)
-        root.addView(permissions); root.addView(usage); root.addView(start); root.addView(stop); root.addView(note)
-        setContentView(ScrollView(this).apply { addView(root) })
+        page.addView(eyebrow)
+        page.addView(text("Your drive,\nyour data.", 32, color("#F4F7FC"), true).apply {
+            setPadding(0, dp(9), 0, dp(6))
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        })
+        page.addView(text("Choose exactly what your phone shares with the vehicle unit.", 14, color("#9BAAC0"), false))
+        page.addView(gap(22))
+
+        val connectionCard = card()
+        val connectionTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val liveDot = TextView(this).apply {
+            text = "●"
+            textSize = 16f
+            setTextColor(color("#F4B860"))
+        }
+        connectionTop.addView(liveDot)
+        connectionTop.addView(text("  VEHICLE CONNECTION", 11, color("#9BAAC0"), true))
+        connectionCard.addView(connectionTop)
+        connectionTitle = text("Not connected", 20, color("#F4F7FC"), true).apply {
+            setPadding(0, dp(12), 0, dp(3))
+        }
+        connectionDetail = text("Looking for your SmartFleet unit when sharing starts.", 13, color("#9BAAC0"), false)
+        connectionCard.addView(connectionTitle)
+        connectionCard.addView(connectionDetail)
+        page.addView(connectionCard)
+        page.addView(gap(18))
+
+        page.addView(sectionTitle("VEHICLE"))
+        val vehicleCard = card()
+        vehicleCard.addView(text("Assigned vehicle number", 13, color("#C7D2E2"), true))
+        carInput = EditText(this).apply {
+            setSingleLine(true)
+            setText(prefs.getString(SmartFleetService.KEY_CAR, "NU-001"))
+            setHint("e.g. NU-001")
+            textSize = 16f
+            setTextColor(color("#F4F7FC"))
+            setHintTextColor(color("#70819A"))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded("#0B1729", 12, "#26364B", 1)
+        }
+        vehicleCard.addView(carInput, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(9) })
+        page.addView(vehicleCard)
+        page.addView(gap(18))
+
+        page.addView(sectionTitle("DATA SHARING"))
+        val sharingCard = card()
+        gpsSwitch = SwitchCompat(this).apply {
+            isChecked = prefs.getBoolean(SmartFleetService.KEY_SHARE_GPS, false)
+            contentDescription = "Share GPS location"
+        }
+        usageSwitch = SwitchCompat(this).apply {
+            isChecked = prefs.getBoolean(SmartFleetService.KEY_SHARE_USAGE, false)
+            contentDescription = "Share app usage"
+        }
+        sharingCard.addView(switchRow(
+            "GPS location",
+            "Send your phone's location to the ESP32 while connected.",
+            gpsSwitch
+        ))
+        sharingCard.addView(divider())
+        sharingCard.addView(switchRow(
+            "App usage",
+            "Send app name and usage duration. Requires Android Usage Access.",
+            usageSwitch
+        ))
+        page.addView(sharingCard)
+        page.addView(gap(9))
+        page.addView(text("Both switches are OFF by default. Turn on only the data you want to share.", 12, color("#8091A8"), false))
+        page.addView(gap(20))
+
+        page.addView(sectionTitle("ANDROID PERMISSIONS"))
+        val permissionCard = card()
+        permissionSummary = text("", 13, color("#C7D2E2"), false)
+        permissionCard.addView(permissionSummary)
+        val permissionButton = secondaryButton("Grant location & Bluetooth")
+        permissionButton.setOnClickListener { requestRuntimePermissions() }
+        permissionCard.addView(permissionButton, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(14) })
+        val usagePermissionButton = secondaryButton("Open Usage Access settings")
+        usagePermissionButton.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+        }
+        permissionCard.addView(usagePermissionButton, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(9) })
+        page.addView(permissionCard)
+        page.addView(gap(20))
+
+        val startButton = primaryButton("Start sharing")
+        startButton.setOnClickListener { startSharing() }
+        page.addView(startButton, LinearLayout.LayoutParams(-1, dp(54)))
+        val stopButton = secondaryButton("Stop sharing")
+        stopButton.setOnClickListener { stopSharing() }
+        page.addView(stopButton, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
+
+        actionHint = text("", 12, color("#9BAAC0"), false).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(14), dp(12), 0)
+        }
+        page.addView(actionHint)
+        page.addView(gap(12))
+        val privacyCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+            background = rounded("#0D1D2C", 14)
+        }
+        privacyCard.addView(text("PHONE  →  ESP32 ONLY", 11, color("#42D6B2"), true))
+        privacyCard.addView(text(
+            "SmartFleet sends only the data you enable above. The phone does not read vehicle status, receive LIVE updates, or receive vehicle events.",
+            12, color("#9BAAC0"), false
+        ).apply { setPadding(0, dp(7), 0, 0) })
+        page.addView(privacyCard)
+
+        setContentView(scroll)
+
+        gpsSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean(SmartFleetService.KEY_SHARE_GPS, checked).apply()
+            if (checked && !hasLocationPermission()) requestRuntimePermissions()
+            updateRunningService()
+            refreshStatus()
+        }
+        usageSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean(SmartFleetService.KEY_SHARE_USAGE, checked).apply()
+            if (checked && !UsageAccess.isGranted(this)) {
+                actionHint.text = "Allow Usage Access in Android settings to enable app-usage sharing."
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            }
+            updateRunningService()
+            refreshStatus()
+        }
         refreshStatus()
+        window.decorView.post(refreshRunnable)
     }
 
-    private fun field(hintText: String, value: String) = EditText(this).apply {
-        hint = hintText
-        setText(value)
-        textSize = 16f
-        isSingleLine = true
-    }
-
-    private fun requestRuntimePermissions() {
-        val requested = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (Build.VERSION.SDK_INT >= 31) {
-            requested += Manifest.permission.BLUETOOTH_SCAN
-            requested += Manifest.permission.BLUETOOTH_CONNECT
+    private fun startSharing() {
+        val shareGps = gpsSwitch.isChecked
+        val shareUsage = usageSwitch.isChecked
+        if (!shareGps && !shareUsage) {
+            actionHint.text = "Turn on GPS location or App usage before starting."
+            return
         }
-        if (Build.VERSION.SDK_INT >= 33) requested += Manifest.permission.POST_NOTIFICATIONS
-        permissionLauncher.launch(requested.toTypedArray())
-    }
-
-    private fun startTracking() {
-        val locationGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val bluetoothGranted = Build.VERSION.SDK_INT < 31 ||
-            (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-             ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)
-        if (!locationGranted || !bluetoothGranted) {
-            status.text = "Grant location and Bluetooth permissions first."
+        if (!hasBluetoothPermissions()) {
+            actionHint.text = "Bluetooth permission is required to connect to the ESP32."
             requestRuntimePermissions()
             return
         }
-        if (!UsageAccess.isGranted(this)) {
-            status.text = "Enable Usage Access in Android Settings first."
+        if (shareGps && !hasLocationPermission()) {
+            actionHint.text = "Location permission is required because GPS sharing is enabled."
+            requestRuntimePermissions()
+            return
+        }
+        if (shareUsage && !UsageAccess.isGranted(this)) {
+            actionHint.text = "Grant Usage Access because App usage sharing is enabled."
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             return
         }
         val car = carInput.text.toString().trim().ifBlank { "NU-001" }
-        getSharedPreferences(SmartFleetService.PREFS, MODE_PRIVATE).edit().putString(SmartFleetService.KEY_CAR, car).apply()
-        val service = Intent(this, SmartFleetService::class.java)
+        prefs.edit()
+            .putString(SmartFleetService.KEY_CAR, car)
+            .putBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, true)
+            .apply()
+        val intent = Intent(this, SmartFleetService::class.java)
             .putExtra(SmartFleetService.EXTRA_CAR_NUMBER, car)
-            .putExtra(SmartFleetService.EXTRA_DRIVER_ID, driverIdInput.text.toString().trim())
-            .putExtra(SmartFleetService.EXTRA_DRIVER_NAME, driverNameInput.text.toString().trim())
-        ContextCompat.startForegroundService(this, service)
-        status.text = "Starting service. Looking for SmartFleet-$car …"
+        ContextCompat.startForegroundService(this, intent)
+        actionHint.text = "Starting secure, one-way phone-to-ESP32 sharing…"
+        refreshStatus()
+    }
+
+    private fun stopSharing() {
+        prefs.edit().putBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, false).apply()
+        stopService(Intent(this, SmartFleetService::class.java))
+        prefs.edit().putString(SmartFleetService.KEY_STATUS, "Sharing stopped").apply()
+        actionHint.text = "Data sharing is stopped."
+        refreshStatus()
+    }
+
+    private fun updateRunningService() {
+        if (prefs.getBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, false)) {
+            val intent = Intent(this, SmartFleetService::class.java).setAction(SmartFleetService.ACTION_UPDATE_SETTINGS)
+            ContextCompat.startForegroundService(this, intent)
+        }
+    }
+
+    private fun requestRuntimePermissions() {
+        val requested = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 31) {
+            requested += Manifest.permission.BLUETOOTH_SCAN
+            requested += Manifest.permission.BLUETOOTH_CONNECT
+        } else {
+            requested += Manifest.permission.ACCESS_FINE_LOCATION
+            requested += Manifest.permission.ACCESS_COARSE_LOCATION
+        }
+        if (gpsSwitch.isChecked) {
+            requested += Manifest.permission.ACCESS_FINE_LOCATION
+            requested += Manifest.permission.ACCESS_COARSE_LOCATION
+        }
+        if (Build.VERSION.SDK_INT >= 33) requested += Manifest.permission.POST_NOTIFICATIONS
+        permissionLauncher.launch(requested.distinct().toTypedArray())
     }
 
     private fun refreshStatus() {
-        val location = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val ble = Build.VERSION.SDK_INT < 31 ||
-            (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
-             ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)
-        val usage = UsageAccess.isGranted(this)
-        val serviceStatus = getSharedPreferences(SmartFleetService.PREFS, MODE_PRIVATE).getString(SmartFleetService.KEY_STATUS, "Not started")
-        status.text = "Location: ${granted(location)}\nBluetooth: ${granted(ble)}\nUsage Access: ${granted(usage)}\n\nConnection: $serviceStatus"
+        val locationGranted = hasLocationPermission()
+        val bluetoothGranted = hasBluetoothPermissions()
+        val usageGranted = UsageAccess.isGranted(this)
+        permissionSummary.text = "Bluetooth: " + granted(bluetoothGranted) +
+            "\nLocation: " + if (gpsSwitch.isChecked) granted(locationGranted) else "Not required (GPS sharing OFF)" +
+            "\nUsage Access: " + if (usageSwitch.isChecked) granted(usageGranted) else "Not required (App usage OFF)"
+
+        val status = prefs.getString(SmartFleetService.KEY_STATUS, "Not connected") ?: "Not connected"
+        connectionTitle.text = when {
+            status.contains("Connected", true) || status.contains("Ready", true) -> "Connected"
+            status.contains("Searching", true) || status.contains("Looking", true) -> "Searching for ESP32"
+            status.contains("Sharing stopped", true) -> "Sharing stopped"
+            else -> status
+        }
+        connectionDetail.text = status
+        actionHint.text = if (prefs.getBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, false)) {
+            "Sharing service is active. Switches below control each data stream."
+        } else if (actionHint.text.isNullOrBlank()) {
+            "Sharing is currently off."
+        } else actionHint.text
     }
 
-    override fun onResume() { super.onResume(); if (::status.isInitialized) refreshStatus() }
+    private fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasBluetoothPermissions(): Boolean = Build.VERSION.SDK_INT < 31 ||
+        (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED &&
+         ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED)
+
     private fun granted(value: Boolean) = if (value) "Granted" else "Not granted"
+
+    private fun switchRow(title: String, description: String, control: SwitchCompat): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        val copy = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        copy.addView(text(title, 16, color("#F4F7FC"), true))
+        copy.addView(text(description, 12, color("#91A2B9"), false).apply {
+            setPadding(0, dp(4), dp(8), 0)
+        })
+        row.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(control)
+        return row
+    }
+
+    private fun card() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(17), dp(16), dp(17), dp(16))
+        background = rounded("#111F32", 18, "#1E3048", 1)
+    }
+
+    private fun sectionTitle(value: String) = text(value, 11, color("#42D6B2"), true).apply {
+        letterSpacing = 0.12f
+        setPadding(dp(2), 0, 0, dp(9))
+    }
+
+    private fun text(value: String, size: Int, tint: Int, bold: Boolean): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size.toFloat()
+            setTextColor(tint)
+            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            includeFontPadding = true
+        }
+
+    private fun primaryButton(label: String) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 16f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(color("#06151A"))
+        background = rounded("#42D6B2", 15)
+    }
+
+    private fun secondaryButton(label: String) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 14f
+        setTextColor(color("#DCE6F2"))
+        background = rounded("#172941", 13, "#2A3D56", 1)
+    }
+
+    private fun divider(): View = View(this).apply {
+        setBackgroundColor(color("#26374D"))
+        layoutParams = LinearLayout.LayoutParams(-1, dp(1))
+    }
+
+    private fun gap(height: Int) = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(1, dp(height))
+    }
+
+    private fun rounded(fill: String, radius: Int, stroke: String? = null, strokeWidth: Int = 0) =
+        GradientDrawable().apply {
+            setColor(color(fill))
+            cornerRadius = dp(radius).toFloat()
+            if (stroke != null) setStroke(dp(strokeWidth), color(stroke))
+        }
+
+    private fun color(hex: String) = Color.parseColor(hex)
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    override fun onResume() {
+        super.onResume()
+        if (::connectionTitle.isInitialized) refreshStatus()
+    }
+
+    override fun onDestroy() {
+        if (::connectionTitle.isInitialized) window.decorView.removeCallbacks(refreshRunnable)
+        super.onDestroy()
+    }
 }
