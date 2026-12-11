@@ -20,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
+import com.smartfleet.driver.BuildConfig
 import com.smartfleet.driver.service.SmartFleetService
 import com.smartfleet.driver.usage.UsageAccess
 
@@ -32,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var carInput: EditText
     private lateinit var gpsSwitch: SwitchCompat
     private lateinit var usageSwitch: SwitchCompat
+    private lateinit var roadSwitch: SwitchCompat
     private lateinit var permissionSummary: TextView
     private lateinit var actionHint: TextView
 
@@ -156,6 +158,11 @@ class MainActivity : AppCompatActivity() {
             isChecked = prefs.getBoolean(SmartFleetService.KEY_SHARE_USAGE, false)
             contentDescription = "Share app usage"
         }
+        roadSwitch = SwitchCompat(this).apply {
+            isChecked = prefs.getBoolean(SmartFleetService.KEY_SHARE_ROAD, false)
+            isEnabled = BuildConfig.HERE_API_KEY.isNotBlank()
+            contentDescription = "Share HERE road speed-limit context"
+        }
         sharingCard.addView(switchRow(
             "GPS location",
             "Send your phone's location to the ESP32 while connected.",
@@ -167,9 +174,18 @@ class MainActivity : AppCompatActivity() {
             "Send app name and usage duration. Requires Android Usage Access.",
             usageSwitch
         ))
+        sharingCard.addView(divider())
+        sharingCard.addView(switchRow(
+            "HERE road intelligence",
+            if (BuildConfig.HERE_API_KEY.isNotBlank())
+                "Resolve road speed limits and road class, then send compact context to ESP32."
+            else
+                "Not configured yet. Add HERE_API_KEY to GitHub repository Actions secrets.",
+            roadSwitch
+        ))
         page.addView(sharingCard)
         page.addView(gap(9))
-        page.addView(text("Both switches are OFF by default. Turn on only the data you want to share.", 12, color("#8091A8"), false))
+        page.addView(text("All sharing switches are OFF by default. HERE road intelligence also requires a HERE API key.", 12, color("#8091A8"), false))
         page.addView(gap(20))
 
         page.addView(sectionTitle("ANDROID PERMISSIONS"))
@@ -229,6 +245,12 @@ class MainActivity : AppCompatActivity() {
             updateRunningService()
             refreshStatus()
         }
+        roadSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean(SmartFleetService.KEY_SHARE_ROAD, checked).apply()
+            if (checked && !hasLocationPermission()) requestRuntimePermissions()
+            updateRunningService()
+            refreshStatus()
+        }
         refreshStatus()
         window.decorView.post(refreshRunnable)
     }
@@ -236,8 +258,9 @@ class MainActivity : AppCompatActivity() {
     private fun startSharing() {
         val shareGps = gpsSwitch.isChecked
         val shareUsage = usageSwitch.isChecked
-        if (!shareGps && !shareUsage) {
-            actionHint.text = "Turn on GPS location or App usage before starting."
+        val shareRoad = roadSwitch.isChecked
+        if (!shareGps && !shareUsage && !shareRoad) {
+            actionHint.text = "Turn on at least one sharing option before starting."
             return
         }
         if (!hasBluetoothPermissions()) {
@@ -245,9 +268,13 @@ class MainActivity : AppCompatActivity() {
             requestRuntimePermissions()
             return
         }
-        if (shareGps && !hasLocationPermission()) {
-            actionHint.text = "Location permission is required because GPS sharing is enabled."
+        if ((shareGps || shareRoad) && !hasLocationPermission()) {
+            actionHint.text = "Location permission is required for GPS or HERE road intelligence."
             requestRuntimePermissions()
+            return
+        }
+        if (shareRoad && BuildConfig.HERE_API_KEY.isBlank()) {
+            actionHint.text = "HERE is not configured. Add HERE_API_KEY to GitHub Actions secrets and install the rebuilt APK."
             return
         }
         if (shareUsage && !UsageAccess.isGranted(this)) {
@@ -291,7 +318,7 @@ class MainActivity : AppCompatActivity() {
             requested += Manifest.permission.ACCESS_FINE_LOCATION
             requested += Manifest.permission.ACCESS_COARSE_LOCATION
         }
-        if (gpsSwitch.isChecked) {
+        if (gpsSwitch.isChecked || roadSwitch.isChecked) {
             requested += Manifest.permission.ACCESS_FINE_LOCATION
             requested += Manifest.permission.ACCESS_COARSE_LOCATION
         }
@@ -304,7 +331,8 @@ class MainActivity : AppCompatActivity() {
         val bluetoothGranted = hasBluetoothPermissions()
         val usageGranted = UsageAccess.isGranted(this)
         permissionSummary.text = "Bluetooth: " + granted(bluetoothGranted) +
-            "\nLocation: " + (if (gpsSwitch.isChecked) granted(locationGranted) else "Not required (GPS sharing OFF)") +
+            "\nLocation: " + (if (gpsSwitch.isChecked || roadSwitch.isChecked) granted(locationGranted) else "Not required (GPS sharing OFF)") +
+            "\nHERE API: " + if (BuildConfig.HERE_API_KEY.isNotBlank()) "Configured" else "Not configured"
             "\nUsage Access: " + (if (usageSwitch.isChecked) granted(usageGranted) else "Not required (App usage OFF)")
 
         val status = prefs.getString(SmartFleetService.KEY_STATUS, "Not connected") ?: "Not connected"
