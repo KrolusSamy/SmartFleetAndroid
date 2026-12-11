@@ -371,7 +371,7 @@ class MainActivity : AppCompatActivity() {
         val roadDetails = listOf(roadName, roadType).filter { it.isNotBlank() }.joinToString(" • ")
         roadLimitDetail.text = when {
             roadDetails.isNotBlank() -> roadDetails
-            !BuildConfig.HERE_API_KEY.isNotBlank() -> "Add HERE_API_KEY to GitHub Actions secrets to enable HERE."
+            BuildConfig.HERE_API_KEY.isBlank() -> "Add HERE_API_KEY to GitHub Actions secrets to enable HERE."
             roadStale -> "No fresh road match yet. Move at least 35 m to request a new lookup."
             else -> "Road attributes received."
         }
