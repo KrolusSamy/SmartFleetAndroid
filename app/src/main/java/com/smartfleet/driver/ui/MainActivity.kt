@@ -25,6 +25,8 @@ import com.smartfleet.driver.usage.UsageAccess
 
 class MainActivity : AppCompatActivity() {
     private val prefs by lazy { getSharedPreferences(SmartFleetService.PREFS, MODE_PRIVATE) }
+    private var darkMode = true
+    private lateinit var themeButton: Button
     private lateinit var connectionTitle: TextView
     private lateinit var connectionDetail: TextView
     private lateinit var carInput: EditText
@@ -48,8 +50,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(8, 16, 30)
-        window.navigationBarColor = Color.rgb(8, 16, 30)
+        darkMode = prefs.getBoolean(SmartFleetService.KEY_DARK_MODE, true)
+        window.statusBarColor = color("#08101E")
+        window.navigationBarColor = color("#08101E")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            window.decorView.systemUiVisibility = if (darkMode) 0 else
+                (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             window.isStatusBarContrastEnforced = false
             window.isNavigationBarContrastEnforced = false
@@ -65,10 +72,31 @@ class MainActivity : AppCompatActivity() {
         }
         scroll.addView(page)
 
-        val eyebrow = text("SMART FLEET  /  DRIVER", 12, color("#42D6B2"), true).apply {
-            letterSpacing = 0.14f
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        page.addView(eyebrow)
+        val brandIcon = android.widget.ImageView(this).apply {
+            setImageResource(com.smartfleet.driver.R.drawable.smartfleet_launcher)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }
+        header.addView(brandIcon, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val brandCopy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, 0, 0)
+            addView(text("SMART FLEET", 15, color("#F4F7FC"), true))
+            addView(text("DRIVER COMPANION", 10, color("#42D6B2"), true))
+        }
+        header.addView(brandCopy, LinearLayout.LayoutParams(0, -2, 1f))
+        themeButton = secondaryButton(if (darkMode) "☀ Day" else "☾ Night").apply {
+            setOnClickListener {
+                darkMode = !darkMode
+                prefs.edit().putBoolean(SmartFleetService.KEY_DARK_MODE, darkMode).apply()
+                recreate()
+            }
+        }
+        header.addView(themeButton, LinearLayout.LayoutParams(dp(94), dp(42)))
+        page.addView(header)
         page.addView(text("Your drive,\nyour data.", 32, color("#F4F7FC"), true).apply {
             setPadding(0, dp(9), 0, dp(6))
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
@@ -369,7 +397,32 @@ class MainActivity : AppCompatActivity() {
             if (stroke != null) setStroke(dp(strokeWidth), color(stroke))
         }
 
-    private fun color(hex: String) = Color.parseColor(hex)
+    private fun color(hex: String): Int {
+        if (darkMode) return Color.parseColor(hex)
+        val light = when (hex.uppercase()) {
+            "#08101E" -> "#F2F6FA"
+            "#42D6B2" -> "#087F70"
+            "#F4F7FC" -> "#17283B"
+            "#9BAAC0" -> "#5C6C80"
+            "#F4B860" -> "#B87520"
+            "#111F32" -> "#FFFFFF"
+            "#1E3048" -> "#DCE5EE"
+            "#C7D2E2" -> "#26384D"
+            "#0B1729" -> "#F5F8FC"
+            "#70819A" -> "#8594A6"
+            "#26364B" -> "#D1DCE7"
+            "#8091A8" -> "#63758B"
+            "#06151A" -> "#FFFFFF"
+            "#172941" -> "#E8EEF5"
+            "#DCE6F2" -> "#26384D"
+            "#2A3D56" -> "#D1DCE7"
+            "#26374D" -> "#DCE5EE"
+            "#0D1D2C" -> "#E6F5F1"
+            "#91A2B9" -> "#66788E"
+            else -> hex
+        }
+        return Color.parseColor(light)
+    }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     override fun onResume() {
