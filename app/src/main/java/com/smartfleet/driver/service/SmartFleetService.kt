@@ -362,14 +362,15 @@ class SmartFleetService : Service() {
     private fun sendRoadContext(location: Location?) {
         if (!connected || !shareRoad) return
         val result = lastRoadResult
-        val stale = result == null || System.currentTimeMillis() - lastRoadResultAt > ROAD_STALE_AFTER_MS
-        val limit = if (stale) 0 else result?.speedLimitKmh ?: 0
+        val hasKnownLimit = result != null
+        val stale = !hasKnownLimit || System.currentTimeMillis() - lastRoadResultAt > ROAD_STALE_AFTER_MS
+        val limit = result?.speedLimitKmh ?: 0
         val currentSpeedKmh = if (location != null && location.hasSpeed() && location.accuracy <= 25f)
             location.speed * 3.6f else null
-        val overspeed = !stale && currentSpeedKmh != null && currentSpeedKmh > limit
+        val overspeed = hasKnownLimit && currentSpeedKmh != null && currentSpeedKmh > limit
         val packet = RoadContextPacket(
             speedLimitKmh = limit,
-            limitSource = if (stale) 0 else 1,
+            limitSource = if (hasKnownLimit) 1 else 0,
             inRestrictedZone = false,
             overspeedWarning = overspeed,
             staleData = stale,
