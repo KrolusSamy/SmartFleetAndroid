@@ -86,7 +86,26 @@ class SmartFleetService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_UPDATE_SETTINGS) {
+            carNumber = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_CAR, "NU-001") ?: "NU-001"
             applySharingSettings()
+            if (!shareGps && !shareUsage) return START_NOT_STICKY
+            if (!hasBluetoothPermissions()) {
+                saveStatus("Bluetooth permission missing")
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            if (shareGps && !hasLocationPermission()) {
+                saveStatus("GPS sharing is ON, but location permission is missing")
+                return START_STICKY
+            }
+            if (shareUsage && !UsageAccess.isGranted(this)) {
+                saveStatus("App usage sharing is ON, but Usage Access is missing")
+            }
+            if (reconnectJob?.isActive != true) connectLoop()
+            if (usageJob?.isActive != true) {
+                tracker.reset()
+                usageLoop()
+            }
             return START_STICKY
         }
 
