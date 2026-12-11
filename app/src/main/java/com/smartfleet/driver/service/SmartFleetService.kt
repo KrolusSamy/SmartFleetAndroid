@@ -106,7 +106,7 @@ class SmartFleetService : Service() {
         if (intent?.action == ACTION_UPDATE_SETTINGS) {
             carNumber = getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_CAR, "NU-001") ?: "NU-001"
             applySharingSettings()
-            if (!shareGps && !shareUsage) return START_NOT_STICKY
+            if (!shareGps && !shareUsage && !shareRoad) return START_NOT_STICKY
             if (!hasBluetoothPermissions()) {
                 saveStatus("Bluetooth permission missing")
                 stopSelf()
@@ -123,6 +123,10 @@ class SmartFleetService : Service() {
             }
             if (shareUsage && !UsageAccess.isGranted(this)) {
                 saveStatus("App usage sharing is ON, but Usage Access is missing")
+            }
+            if (!shareGps && !shareUsage && !shareRoad) {
+                stopSelf()
+                return START_NOT_STICKY
             }
             if (reconnectJob?.isActive != true) connectLoop()
             if (usageJob?.isActive != true && shareUsage && UsageAccess.isGranted(this)) {
