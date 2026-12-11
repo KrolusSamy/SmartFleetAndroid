@@ -13,7 +13,10 @@ data class HereRoadResult(
     val speedLimitKmh: Int,
     val source: String,
     val speedLimitType: String?,
-    val segmentRef: String?
+    val segmentRef: String?,
+    val roadName: String?,
+    val functionalClass: Int?,
+    val roadType: String?
 )
 
 /**
@@ -31,7 +34,7 @@ class HereSpeedLimitClient(private val apiKey: String) {
 
         val polyline = encodeFlexiblePolyline(points.takeLast(12))
         val params = listOf(
-            "attributes" to "APPLICABLE_SPEED_LIMIT(*)",
+            "attributes" to "APPLICABLE_SPEED_LIMIT(*),ROAD_GEOM_FCn(NAME),LINK_ATTRIBUTE_FCn(FUNCTIONAL_CLASS,URBAN)",
             "transportMode" to "car",
             "vehicleWeightClass" to "2000",
             "commercial" to "0",
@@ -74,11 +77,26 @@ class HereSpeedLimitClient(private val apiKey: String) {
                         else -> continue
                     }.roundToInt()
                     if (kmh > 0) {
+                        val roadName = attributes.optJSONArray("ROAD_GEOM_FCn")
+                            ?.optJSONObject(0)?.optString("NAME")?.takeIf { it.isNotBlank() }
+                        val link = attributes.optJSONArray("LINK_ATTRIBUTE_FCn")?.optJSONObject(0)
+                        val functionalClass = link?.optString("FUNCTIONAL_CLASS")?.toIntOrNull()
+                        val roadType = when (functionalClass) {
+                            1 -> "Highway / major road"
+                            2 -> "Primary arterial"
+                            3 -> "Secondary arterial"
+                            4 -> "Urban / collector road"
+                            5 -> "Local / residential road"
+                            else -> null
+                        }
                         return@withContext HereRoadResult(
                             speedLimitKmh = kmh,
                             source = limit.optString("SOURCE", "HERE"),
                             speedLimitType = limit.optString("SPEED_LIMIT_TYPE").takeIf { it.isNotBlank() },
-                            segmentRef = segment.optString("segmentRef").takeIf { it.isNotBlank() }
+                            segmentRef = segment.optString("segmentRef").takeIf { it.isNotBlank() },
+                            roadName = roadName,
+                            functionalClass = functionalClass,
+                            roadType = roadType
                         )
                     }
                 }
