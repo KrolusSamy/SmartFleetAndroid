@@ -332,7 +332,7 @@ class MainActivity : AppCompatActivity() {
         val usageGranted = UsageAccess.isGranted(this)
         permissionSummary.text = "Bluetooth: " + granted(bluetoothGranted) +
             "\nLocation: " + (if (gpsSwitch.isChecked || roadSwitch.isChecked) granted(locationGranted) else "Not required (GPS sharing OFF)") +
-            "\nHERE API: " + if (BuildConfig.HERE_API_KEY.isNotBlank()) "Configured" else "Not configured"
+            "\nHERE API: " + (if (BuildConfig.HERE_API_KEY.isNotBlank()) "Configured" else "Not configured") +
             "\nUsage Access: " + (if (usageSwitch.isChecked) granted(usageGranted) else "Not required (App usage OFF)")
 
         val status = prefs.getString(SmartFleetService.KEY_STATUS, "Not connected") ?: "Not connected"
