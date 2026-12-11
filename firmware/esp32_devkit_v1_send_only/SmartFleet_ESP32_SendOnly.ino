@@ -103,7 +103,6 @@ class IncomingWriteCallbacks : public NimBLECharacteristicCallbacks {
         Serial.println(appName);
       }
     }
-    }
   }
 };
 
