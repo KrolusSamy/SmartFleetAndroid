@@ -295,6 +295,7 @@ class SmartFleetService : Service() {
         const val KEY_SHARE_GPS = "share_gps"
         const val KEY_SHARE_USAGE = "share_usage"
         const val KEY_SERVICE_ACTIVE = "service_active"
+        const val KEY_DARK_MODE = "dark_mode"
         const val ACTION_UPDATE_SETTINGS = "com.smartfleet.driver.UPDATE_SHARING_SETTINGS"
         private const val CHANNEL = "smart_fleet_sharing"
         private const val NOTIFICATION_ID = 10
