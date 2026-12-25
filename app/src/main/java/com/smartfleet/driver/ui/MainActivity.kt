@@ -3,35 +3,46 @@ package com.smartfleet.driver.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.smartfleet.driver.driving.DrivingReport
+import com.smartfleet.driver.service.LiveState
 import com.smartfleet.driver.service.SmartFleetService
 import com.smartfleet.driver.usage.UsageAccess
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
 
-class MainActivity : AppCompatActivity() {
-    private val prefs by lazy { getSharedPreferences(SmartFleetService.PREFS, MODE_PRIVATE) }
-    private var darkMode = true
+class MainActivity : BaseActivity() {
     private lateinit var themeButton: Button
+    private lateinit var liveDot: TextView
     private lateinit var connectionTitle: TextView
     private lateinit var connectionDetail: TextView
+    private lateinit var phoneTitle: TextView
+    private lateinit var phoneDetail: TextView
+    private lateinit var appsTitle: TextView
+    private lateinit var appsDetail: TextView
     private lateinit var roadLimitTitle: TextView
     private lateinit var roadLimitDetail: TextView
     private lateinit var carInput: EditText
+    private lateinit var driverInput: EditText
+    private lateinit var checkTitle: TextView
+    private lateinit var testButton: Button
+    private lateinit var checkDetail: TextView
+    private var askedForNotifications = false
     private lateinit var gpsSwitch: SwitchCompat
     private lateinit var usageSwitch: SwitchCompat
     private lateinit var roadSwitch: SwitchCompat
@@ -40,43 +51,29 @@ class MainActivity : AppCompatActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { answers ->
+        // After two refusals Android does not ask again and the button would do nothing: open the app's settings instead.
+        val blocked = answers.filterValues { !it }.keys.any {
+            it != Manifest.permission.POST_NOTIFICATIONS && !ActivityCompat.shouldShowRequestPermissionRationale(this, it)
+        }
+        if (blocked) {
+            actionHint.text = "If Android did not ask, open Permissions on the page that just appeared and allow it there."
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
         refreshStatus()
         updateRunningService()
     }
 
     private val refreshRunnable = object : Runnable {
         override fun run() {
-            if (!isFinishing && ::connectionTitle.isInitialized) {
-                refreshStatus()
-                window.decorView.postDelayed(this, 1200L)
-            }
+            refreshStatus()
+            window.decorView.postDelayed(this, 1000L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        darkMode = prefs.getBoolean(SmartFleetService.KEY_DARK_MODE, true)
-        window.statusBarColor = color("#08101E")
-        window.navigationBarColor = color("#08101E")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            window.decorView.systemUiVisibility = if (darkMode) 0 else
-                (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
-        }
-        if (Build.VERSION.SDK_INT >= 29) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
-        }
-
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            setBackgroundColor(color("#08101E"))
-        }
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(28))
-        }
-        scroll.addView(page)
+        val page = createPage()
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -115,7 +112,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val liveDot = TextView(this).apply {
+        liveDot = TextView(this).apply {
             text = "●"
             textSize = 16f
             setTextColor(color("#F4B860"))
@@ -130,7 +127,39 @@ class MainActivity : AppCompatActivity() {
         connectionCard.addView(connectionTitle)
         connectionCard.addView(connectionDetail)
         page.addView(connectionCard)
-        page.addView(gap(14))
+        page.addView(gap(18))
+
+        page.addView(sectionTitle("PHONE USE WHILE DRIVING"))
+        val checkCard = card()
+        checkTitle = text("Not monitoring", 20, color("#F4F7FC"), true)
+        checkDetail = text("", 13, color("#9BAAC0"), false).apply { setPadding(0, dp(5), 0, 0) }
+        checkCard.addView(checkTitle)
+        checkCard.addView(checkDetail)
+        val reportButton = secondaryButton("Open the report")
+        reportButton.setOnClickListener { startActivity(Intent(this, ReportActivity::class.java)) }
+        checkCard.addView(reportButton, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(14) })
+        testButton = secondaryButton("Test mode")
+        testButton.setOnClickListener {
+            LiveState.testMode = !LiveState.testMode
+            refreshCheckCard()
+        }
+        checkCard.addView(testButton, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(9) })
+        page.addView(checkCard)
+        page.addView(gap(18))
+
+        page.addView(sectionTitle("ON THIS PHONE"))
+        val phoneCard = card()
+        phoneTitle = text("No position yet", 20, color("#F4F7FC"), true)
+        phoneDetail = text("", 12, color("#9BAAC0"), false).apply { setPadding(0, dp(5), 0, dp(12)) }
+        appsTitle = text("", 14, color("#C7D2E2"), true).apply { setPadding(0, dp(12), 0, 0) }
+        appsDetail = text("", 12, color("#9BAAC0"), false).apply { setPadding(0, dp(5), 0, 0) }
+        phoneCard.addView(phoneTitle)
+        phoneCard.addView(phoneDetail)
+        phoneCard.addView(divider())
+        phoneCard.addView(appsTitle)
+        phoneCard.addView(appsDetail)
+        page.addView(phoneCard)
+        page.addView(gap(18))
 
         page.addView(sectionTitle("ROAD INTELLIGENCE"))
         val roadCard = card()
@@ -150,17 +179,11 @@ class MainActivity : AppCompatActivity() {
         page.addView(sectionTitle("VEHICLE"))
         val vehicleCard = card()
         vehicleCard.addView(text("Assigned vehicle number", 13, color("#C7D2E2"), true))
-        carInput = EditText(this).apply {
-            setSingleLine(true)
-            setText(prefs.getString(SmartFleetService.KEY_CAR, "NU-001"))
-            setHint("e.g. NU-001")
-            textSize = 16f
-            setTextColor(color("#F4F7FC"))
-            setHintTextColor(color("#70819A"))
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = rounded("#0B1729", 12, "#26364B", 1)
-        }
+        carInput = inputField(prefs.getString(SmartFleetService.KEY_CAR, SmartFleetService.DEFAULT_CAR).orEmpty(), "e.g. NU-001")
         vehicleCard.addView(carInput, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(9) })
+        vehicleCard.addView(text("Driver name (report and dashboard)", 13, color("#C7D2E2"), true).apply { setPadding(0, dp(14), 0, 0) })
+        driverInput = inputField(prefs.getString(SmartFleetService.KEY_DRIVER, "").orEmpty(), "e.g. Ahmed Ali")
+        vehicleCard.addView(driverInput, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(9) })
         page.addView(vehicleCard)
         page.addView(gap(18))
 
@@ -181,24 +204,24 @@ class MainActivity : AppCompatActivity() {
         }
         sharingCard.addView(switchRow(
             "GPS location",
-            "Send your phone's location to the ESP32 while connected.",
+            "Show your position and speed here, and send them to the ESP32 while it is connected.",
             gpsSwitch
         ))
         sharingCard.addView(divider())
         sharingCard.addView(switchRow(
             "App usage",
-            "Send app name and usage duration. Requires Android Usage Access.",
+            "Check which app is in front while the car moves. Maps, calls and music are fine. Chat, social media, video, games and other apps give a warning and go into the report. Requires Usage Access and location.",
             usageSwitch
         ))
         sharingCard.addView(divider())
         sharingCard.addView(switchRow(
             "OpenStreetMap road intelligence",
-            "Match your GPS trace to an OSM road. Send its posted speed limit when mapped; otherwise send an unknown limit.",
+            "Match your GPS trace to an OSM road and show its posted speed limit when mapped; otherwise the limit is unknown. Needs internet.",
             roadSwitch
         ))
         page.addView(sharingCard)
         page.addView(gap(9))
-        page.addView(text("All sharing switches are OFF by default. Road lookup uses OpenStreetMap + Valhalla and does not require an API key.", 12, color("#8091A8"), false))
+        page.addView(text("All sharing switches are OFF by default. Road names and limits are free data of OpenStreetMap.", 12, color("#8091A8"), false))
         page.addView(gap(20))
 
         page.addView(sectionTitle("ANDROID PERMISSIONS"))
@@ -234,14 +257,12 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(15), dp(14), dp(15), dp(14))
             background = rounded("#0D1D2C", 14)
         }
-        privacyCard.addView(text("PHONE  →  ESP32 ONLY", 11, color("#42D6B2"), true))
+        privacyCard.addView(text("WHO SEES YOUR DATA", 11, color("#42D6B2"), true))
         privacyCard.addView(text(
-            "SmartFleet sends only the data you enable above. The phone does not read vehicle status, receive LIVE updates, or receive vehicle events.",
+            "The app works on its own. When the car unit (ESP32) is near, it gets only the data you switch on above, and the company sees it on its dashboard. The open app is shown there while the car moves; in a break only that the phone is connected. For the speed limit, your last positions are sent to the public Valhalla road service.",
             12, color("#9BAAC0"), false
         ).apply { setPadding(0, dp(7), 0, 0) })
         page.addView(privacyCard)
-
-        setContentView(scroll)
 
         gpsSwitch.setOnCheckedChangeListener { _, checked ->
             prefs.edit().putBoolean(SmartFleetService.KEY_SHARE_GPS, checked).apply()
@@ -251,6 +272,7 @@ class MainActivity : AppCompatActivity() {
         }
         usageSwitch.setOnCheckedChangeListener { _, checked ->
             prefs.edit().putBoolean(SmartFleetService.KEY_SHARE_USAGE, checked).apply()
+            if (checked && !hasLocationPermission()) requestRuntimePermissions()
             if (checked && !UsageAccess.isGranted(this)) {
                 actionHint.text = "Allow Usage Access in Android settings to enable app-usage sharing."
                 startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -265,7 +287,6 @@ class MainActivity : AppCompatActivity() {
             refreshStatus()
         }
         refreshStatus()
-        window.decorView.post(refreshRunnable)
     }
 
     private fun startSharing() {
@@ -281,8 +302,9 @@ class MainActivity : AppCompatActivity() {
             requestRuntimePermissions()
             return
         }
-        if ((shareGps || shareRoad) && !hasLocationPermission()) {
-            actionHint.text = "Location permission is required for GPS or road intelligence."
+        if (needsLocationPermission() && !hasLocationPermission()) {
+            actionHint.text = if (shareGps || shareRoad || shareUsage) "Location permission is required, also to know whether the car is moving."
+                else "Android 11 and older need the location permission to find the ESP32 over Bluetooth."
             requestRuntimePermissions()
             return
         }
@@ -291,15 +313,23 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
             return
         }
-        val car = carInput.text.toString().trim().ifBlank { "NU-001" }
+        val car = typedCarNumber()
         prefs.edit()
             .putString(SmartFleetService.KEY_CAR, car)
+            .putString(SmartFleetService.KEY_DRIVER, driverInput.text.toString().trim())
             .putBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, true)
             .apply()
         val intent = Intent(this, SmartFleetService::class.java)
             .putExtra(SmartFleetService.EXTRA_CAR_NUMBER, car)
         ContextCompat.startForegroundService(this, intent)
-        actionHint.text = "Starting secure, one-way phone-to-ESP32 sharing…"
+        actionHint.text = "Starting one-way sharing. The app also works without the ESP32."
+        // The warning "Put the phone away" is a notification.
+        if (Build.VERSION.SDK_INT >= 33 && !askedForNotifications &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askedForNotifications = true
+            permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        }
         refreshStatus()
     }
 
@@ -311,8 +341,16 @@ class MainActivity : AppCompatActivity() {
         refreshStatus()
     }
 
+    private fun typedCarNumber() = carInput.text.toString().trim().ifBlank { SmartFleetService.DEFAULT_CAR }
+
     private fun updateRunningService() {
         if (prefs.getBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, false)) {
+            // Android 14 stops an app that starts this service without the Bluetooth permission.
+            if (!hasBluetoothPermissions()) {
+                stopSharing()
+                actionHint.text = "Sharing stopped: the Bluetooth permission was taken back. Allow it and press Start."
+                return
+            }
             val intent = Intent(this, SmartFleetService::class.java).setAction(SmartFleetService.ACTION_UPDATE_SETTINGS)
             ContextCompat.startForegroundService(this, intent)
         }
@@ -327,7 +365,7 @@ class MainActivity : AppCompatActivity() {
             requested += Manifest.permission.ACCESS_FINE_LOCATION
             requested += Manifest.permission.ACCESS_COARSE_LOCATION
         }
-        if (gpsSwitch.isChecked || roadSwitch.isChecked) {
+        if (needsLocationPermission()) {
             requested += Manifest.permission.ACCESS_FINE_LOCATION
             requested += Manifest.permission.ACCESS_COARSE_LOCATION
         }
@@ -335,23 +373,34 @@ class MainActivity : AppCompatActivity() {
         permissionLauncher.launch(requested.distinct().toTypedArray())
     }
 
+    /** GPS and road lookup need it, and app use is only judged while the car moves. Android 11 and older also need it for a Bluetooth search. */
+    private fun needsLocationPermission() =
+        gpsSwitch.isChecked || roadSwitch.isChecked || usageSwitch.isChecked || Build.VERSION.SDK_INT < 31
+
     private fun refreshStatus() {
         val locationGranted = hasLocationPermission()
         val bluetoothGranted = hasBluetoothPermissions()
         val usageGranted = UsageAccess.isGranted(this)
         permissionSummary.text = "Bluetooth: " + granted(bluetoothGranted) +
-            "\nLocation: " + (if (gpsSwitch.isChecked || roadSwitch.isChecked) granted(locationGranted) else "Not required (GPS sharing OFF)") +
-            "\nRoad lookup: OpenStreetMap + Valhalla (no API key)" +
+            "\nLocation: " + (if (needsLocationPermission()) granted(locationGranted) else "Not required (all switches OFF)") +
+            "\nRoad lookup: ready, needs internet" +
             "\nUsage Access: " + (if (usageSwitch.isChecked) granted(usageGranted) else "Not required (App usage OFF)")
 
         val status = prefs.getString(SmartFleetService.KEY_STATUS, "Not connected") ?: "Not connected"
-        connectionTitle.text = when {
-            status.contains("Connected", true) || status.contains("Ready", true) -> "Connected"
-            status.contains("Searching", true) || status.contains("Looking", true) -> "Searching for ESP32"
-            status.contains("Sharing stopped", true) -> "Sharing stopped"
-            else -> status
+        connectionTitle.text = when (LiveState.link) {
+            LiveState.Link.CONNECTED -> "Connected"
+            LiveState.Link.SEARCHING -> "Searching for ESP32"
+            LiveState.Link.OFF -> if (status.contains("Sharing stopped", true)) "Sharing stopped" else "Not connected"
         }
-        connectionDetail.text = status
+        liveDot.setTextColor(color(when (LiveState.link) {
+            LiveState.Link.CONNECTED -> "#42D6B2"
+            LiveState.Link.SEARCHING -> "#F4B860"
+            LiveState.Link.OFF -> "#70819A"
+        }))
+        connectionDetail.text = if (LiveState.link == LiveState.Link.SEARCHING)
+            status + "\nThe app keeps working on this phone without it." else status
+        refreshPhoneCard()
+        refreshCheckCard()
 
         val speedLimit = prefs.getInt(SmartFleetService.KEY_ROAD_LIMIT_KMH, 0)
         val roadName = prefs.getString(SmartFleetService.KEY_ROAD_NAME, "").orEmpty()
@@ -364,6 +413,7 @@ class MainActivity : AppCompatActivity() {
         }
         val roadDetails = listOf(roadName, roadType).filter { it.isNotBlank() }.joinToString(" • ")
         roadLimitDetail.text = when {
+            LiveState.roadStatus.isNotBlank() -> listOf(LiveState.roadStatus, roadDetails).filter { it.isNotBlank() }.joinToString("\n")
             roadDetails.isNotBlank() -> roadDetails
             roadStale -> "No fresh road match yet. Move at least 35 m to request a new lookup."
             speedLimit == 0 -> "The road was matched, but no posted speed limit is mapped in OSM."
@@ -371,11 +421,80 @@ class MainActivity : AppCompatActivity() {
         }
 
         actionHint.text = if (prefs.getBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, false)) {
-            "Sharing service is active. Switches below control each data stream."
+            "Sharing is active. The switches above control each data stream."
         } else if (actionHint.text.isNullOrBlank()) {
             "Sharing is currently off."
         } else actionHint.text
     }
+
+    private fun refreshPhoneCard() {
+        val running = LiveState.link != LiveState.Link.OFF
+        val fix = LiveState.fix
+        phoneTitle.text = when {
+            !running -> "Press Start sharing"
+            fix == null -> "No position yet"
+            fix.speedKmh == null -> "Position found"
+            else -> fix.speedKmh.roundToInt().toString() + " km/h"
+        }
+        phoneDetail.text = when {
+            !running -> "Your speed, position and used apps appear here."
+            fix != null -> String.format(
+                Locale.US, "%.5f, %.5f  •  ±%.0f m  •  %d s ago",
+                fix.latitude, fix.longitude, fix.accuracyMeters,
+                ((System.currentTimeMillis() - fix.atMillis) / 1000L).coerceAtLeast(0L)
+            )
+            else -> LiveState.gpsProblem
+        }
+        val recent = LiveState.recentApps
+        appsTitle.text = when {
+            !usageSwitch.isChecked -> "App usage is switched off"
+            LiveState.currentApp != null -> "In front now: " + LiveState.currentApp?.label
+            else -> "Apps used since Start"
+        }
+        appsDetail.text = when {
+            !usageSwitch.isChecked -> ""
+            recent.isEmpty() -> if (running) "None yet. Open another app for a few seconds and come back." else "None"
+            else -> recent.joinToString("\n") { use ->
+                clock.format(Date(use.endedAtMillis)) + "  " + use.label + ", " + duration(use.seconds) +
+                    (use.speedKmh?.let { ", at " + it.roundToInt() + " km/h" } ?: "")
+            }
+        }
+    }
+
+    private fun refreshCheckCard() {
+        val running = LiveState.link != LiveState.Link.OFF
+        val app = LiveState.currentApp
+        val forbidden = LiveState.driving && app != null && !app.group.allowed
+        testButton.isEnabled = running && usageSwitch.isChecked
+        testButton.text = when {
+            !testButton.isEnabled -> "Test mode: press Start sharing first"
+            LiveState.testMode -> "Test mode is ON: tap to end it"
+            else -> "Test mode (car standing)"
+        }
+        checkTitle.text = when {
+            !running -> "Not monitoring"
+            !usageSwitch.isChecked -> "Switched off (App usage)"
+            !LiveState.watching -> "Not monitoring yet"
+            forbidden -> "Not allowed now: " + app?.label
+            LiveState.testMode -> "TEST: open Chrome or WhatsApp for 5 s"
+            LiveState.driving -> "Driving, phone use is OK"
+            else -> "Not driving"
+        }
+        checkTitle.setTextColor(color(if (forbidden) "#FF7B72" else "#F4F7FC"))
+        val today = "Not allowed today: " + DrivingReport.times(LiveState.notAllowedToday)
+        checkDetail.text = when {
+            !running -> "Turn on App usage and press Start sharing before you drive."
+            !usageSwitch.isChecked -> "Turn it on to check which app is used while driving."
+            !UsageAccess.isGranted(this) -> "Usage Access is missing."
+            !LiveState.watching -> "Waiting for GPS, to know whether the car is moving."
+            LiveState.driving && app != null -> "In front: " + app.label + " (" + app.group.text + ")\n" + today
+            else -> today
+        }
+    }
+
+    private val clock = SimpleDateFormat("HH:mm", Locale.US)
+
+    private fun duration(seconds: Long) = DrivingReport.duration(seconds)
 
     private fun hasLocationPermission() =
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -386,113 +505,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun granted(value: Boolean) = if (value) "Granted" else "Not granted"
 
-    private fun switchRow(title: String, description: String, control: SwitchCompat): LinearLayout {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, dp(12))
-        }
-        val copy = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        copy.addView(text(title, 16, color("#F4F7FC"), true))
-        copy.addView(text(description, 12, color("#91A2B9"), false).apply {
-            setPadding(0, dp(4), dp(8), 0)
-        })
-        row.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(control)
-        return row
-    }
-
-    private fun card() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(17), dp(16), dp(17), dp(16))
-        background = rounded("#111F32", 18, "#1E3048", 1)
-    }
-
-    private fun sectionTitle(value: String) = text(value, 11, color("#42D6B2"), true).apply {
-        letterSpacing = 0.12f
-        setPadding(dp(2), 0, 0, dp(9))
-    }
-
-    private fun text(value: String, size: Int, tint: Int, bold: Boolean): TextView =
-        TextView(this).apply {
-            text = value
-            textSize = size.toFloat()
-            setTextColor(tint)
-            if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            includeFontPadding = true
-        }
-
-    private fun primaryButton(label: String) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 16f
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(color("#06151A"))
-        background = rounded("#42D6B2", 15)
-    }
-
-    private fun secondaryButton(label: String) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        textSize = 14f
-        setTextColor(color("#DCE6F2"))
-        background = rounded("#172941", 13, "#2A3D56", 1)
-    }
-
-    private fun divider(): View = View(this).apply {
-        setBackgroundColor(color("#26374D"))
-        layoutParams = LinearLayout.LayoutParams(-1, dp(1))
-    }
-
-    private fun gap(height: Int) = View(this).apply {
-        layoutParams = LinearLayout.LayoutParams(1, dp(height))
-    }
-
-    private fun rounded(fill: String, radius: Int, stroke: String? = null, strokeWidth: Int = 0) =
-        GradientDrawable().apply {
-            setColor(color(fill))
-            cornerRadius = dp(radius).toFloat()
-            if (stroke != null) setStroke(dp(strokeWidth), color(stroke))
-        }
-
-    private fun color(hex: String): Int {
-        if (darkMode) return Color.parseColor(hex)
-        val light = when (hex.uppercase()) {
-            "#08101E" -> "#F2F6FA"
-            "#42D6B2" -> "#087F70"
-            "#F4F7FC" -> "#17283B"
-            "#9BAAC0" -> "#5C6C80"
-            "#F4B860" -> "#B87520"
-            "#111F32" -> "#FFFFFF"
-            "#1E3048" -> "#DCE5EE"
-            "#C7D2E2" -> "#26384D"
-            "#0B1729" -> "#F5F8FC"
-            "#70819A" -> "#8594A6"
-            "#26364B" -> "#D1DCE7"
-            "#8091A8" -> "#63758B"
-            "#06151A" -> "#FFFFFF"
-            "#172941" -> "#E8EEF5"
-            "#DCE6F2" -> "#26384D"
-            "#2A3D56" -> "#D1DCE7"
-            "#26374D" -> "#DCE5EE"
-            "#0D1D2C" -> "#E6F5F1"
-            "#91A2B9" -> "#66788E"
-            else -> hex
-        }
-        return Color.parseColor(light)
-    }
-    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
-
     override fun onResume() {
         super.onResume()
-        if (::connectionTitle.isInitialized) {
-            refreshStatus()
-            updateRunningService()
-        }
+        updateRunningService()
+        window.decorView.removeCallbacks(refreshRunnable)
+        window.decorView.post(refreshRunnable)
     }
 
-    override fun onDestroy() {
-        if (::connectionTitle.isInitialized) window.decorView.removeCallbacks(refreshRunnable)
-        super.onDestroy()
+    override fun onPause() {
+        window.decorView.removeCallbacks(refreshRunnable)       // nothing to draw while the app is not on the screen
+        if (!prefs.getBoolean(SmartFleetService.KEY_SERVICE_ACTIVE, false)) {
+            prefs.edit().putString(SmartFleetService.KEY_CAR, typedCarNumber()).apply()     // keep what was typed
+        }
+        prefs.edit().putString(SmartFleetService.KEY_DRIVER, driverInput.text.toString().trim()).apply()
+        super.onPause()
     }
 }

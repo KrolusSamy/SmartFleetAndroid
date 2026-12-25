@@ -49,7 +49,7 @@ class ValhallaRoadClient(private val baseUrl: String = PUBLIC_VALHALLA_BASE_URL)
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("X-Client-Id", "SmartFleetAndroid")
-                setRequestProperty("User-Agent", "SmartFleetAndroid/1.1")
+                setRequestProperty("User-Agent", "SmartFleetAndroid/1.3")
                 setFixedLengthStreamingMode(payload.size)
             }
             try {
@@ -57,6 +57,8 @@ class ValhallaRoadClient(private val baseUrl: String = PUBLIC_VALHALLA_BASE_URL)
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                // 429 and 5xx: the free service is busy. The other errors mean that no road was found for this trace.
+                if (status == 429 || status >= 500) throw java.io.IOException("road service busy ($status)")
                 if (status !in 200..299 || body.isBlank()) return@withContext null
                 val edges = JSONObject(body).optJSONArray("edges") ?: return@withContext null
                 if (edges.length() == 0) return@withContext null

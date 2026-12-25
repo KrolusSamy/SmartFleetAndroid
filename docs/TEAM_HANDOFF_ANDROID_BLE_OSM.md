@@ -6,6 +6,10 @@
 **Git branch:** `main`  
 **Current integration commit:** `d3b67a4d8be4aa07b5927857e92f39ca0393f702`
 
+> **Update, 24 December 2026:** the app is now version **1.3.0**. It works without the ESP32, judges and reports phone use while driving, and several bugs are fixed: see
+> "Changes" in the root `README.md`. This document describes 1.1.0. Still true: everything about the BLE messages, the
+> five-byte packet and the remaining work. No longer true: GPS, road lookup and app tracking wait for a BLE connection (3.2).
+
 > This document separates what is implemented and tested in the Android/bench-test slice from the wider product requirements that still need to be joined by the ESP32-C6, Raspberry Pi and server teams. A successful Android build is not proof of a complete vehicle integration.
 
 ---

@@ -3,10 +3,10 @@ name: Build Smart Fleet debug APK
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, driver-app ]
 
 permissions:
-  contents: read
+  contents: write        # to publish the APK as a release that a phone can download
 
 jobs:
   build:
@@ -32,6 +32,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Keep the same test signature, so that updates install over the old app
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v2
+
+      - name: Make the test signature the first time
+        run: |
+          mkdir -p ~/.android
+          test -f ~/.android/debug.keystore || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android \
+            -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Android Debug,O=Android,C=US"
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
+
+      - name: Run the unit tests
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
+
       - name: Build debug APK
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
@@ -42,3 +58,55 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+  phone_test:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartfleet-driver-debug-apk
+      - name: Allow the virtual phone to run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Drive with a virtual Android 14 phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 4096M
+          disable-animations: true
+          script: python3 tools/phone_test.py app-debug.apk > phone_test.txt 2>&1 || (cat phone_test.txt; exit 1)
+      - name: Publish the screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p shots && cp phone_test.txt shots/ || true
+          zip -r phone-test.zip shots
+          gh release delete phone-test --yes --cleanup-tag || true
+          gh release create phone-test phone-test.zip --prerelease --target "$GITHUB_SHA" --title "Phone test" --notes "Screenshots of the last test on a virtual phone. Not the app."
+
+  publish:
+    needs: [ build, phone_test ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartfleet-driver-debug-apk
+      - name: Publish the APK for download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          mv app-debug.apk SmartFleet-Driver.apk
+          gh release delete "v$VERSION" --yes --cleanup-tag || true
+          gh release create "v$VERSION" SmartFleet-Driver.apk --latest --target "$GITHUB_SHA" --title "SmartFleet Driver $VERSION" --notes "Debug build for testing."

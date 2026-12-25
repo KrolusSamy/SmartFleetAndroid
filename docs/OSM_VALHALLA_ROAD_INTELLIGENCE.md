@@ -7,7 +7,9 @@ SmartFleet uses OpenStreetMap road data and Valhalla's `trace_attributes` map-ma
 - Fused Location Provider supplies the recent phone GPS trace.
 - Up to 12 accurate points are retained; a point is added after about 8 metres of movement.
 - Lookup starts after at least 35 metres of movement or a 45-degree heading change, with a 4-second minimum cooldown.
-- Approximate coordinate cells are cached for 10 minutes (maximum 64 entries).
+- Results are cached for 10 minutes per place (about 11 m) and direction (maximum 64 entries).
+- When the service cannot be reached or is busy, the app waits 30 seconds before it asks again.
+- Since 1.2.0 the lookup also runs without the ESP32; the rules are in `RoadTracker.kt` and tested in `RoadTrackerTest.kt`.
 - Previous results become stale after 30 seconds without a fresh response.
 - Requested attributes: `edge.names`, `edge.speed_limit`, `edge.road_class`, and `edge.way_id`.
 - **Only `edge.speed_limit` is treated as a posted speed limit.** The app never substitutes `edge.speed`, which Valhalla may derive from road class/defaults when posted maxspeed is absent.
@@ -37,7 +39,7 @@ Attribution: **© OpenStreetMap contributors**. Data is under the Open Database 
 | 3 | `flags` | bit 0 restricted zone, bit 1 overspeed warning, bit 2 stale |
 | 4 | `sequence_id` | uint8 rolling counter |
 
-Sent every 2.5 seconds while road lookup and BLE are active, and immediately after a lookup. DevKit V1 firmware decodes the packet. Prototype road-context UUID: `6e3c0008-8b7a-4c1d-9f2e-5a3b1c0d5f01`; not confirmed as production ESP32-C6 UUID.
+Sent every 2.5 seconds while road lookup is on and the ESP32 is connected, and immediately after a lookup. DevKit V1 firmware decodes the packet. Prototype road-context UUID: `6e3c0008-8b7a-4c1d-9f2e-5a3b1c0d5f01`; not confirmed as production ESP32-C6 UUID.
 
 ## Not integrated / not verified
 

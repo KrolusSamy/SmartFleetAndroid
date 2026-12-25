@@ -39,6 +39,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ui.ReportActivity" android:exported="false" android:parentActivityName=".ui.MainActivity" />
         <service
             android:name=".service.SmartFleetService"
             android:exported="false"
