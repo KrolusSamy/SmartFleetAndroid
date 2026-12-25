@@ -148,7 +148,9 @@ class SmartFleetService : Service() {
 
         startLocation()         // all three need it: app use is only judged while the car moves
 
-        rules = AppRules(prefs.getStringSet(KEY_ALLOWED_BY_HAND, emptySet()).orEmpty())
+        rules = AppRules(
+            prefs.getStringSet(KEY_ALLOWED_BY_HAND, emptySet()).orEmpty(), prefs.getStringSet(KEY_BLOCKED_BY_HAND, emptySet()).orEmpty()
+        )
         if (!shareUsage) {
             usageJob?.cancel()
             endWatching()
@@ -348,6 +350,7 @@ class SmartFleetService : Service() {
                 .put("category", item.category)
                 .put("dur", item.durationSeconds)
                 .put("start", item.startedAtMillis / 1000L)
+                .put("ok", if (rules.groupOf(item.packageName, item.category).allowed) 1 else 0)
         }
         lastLocation?.let {
             json.put("lat", GpsPayload.rounded(it.latitude, 6)).put("lon", GpsPayload.rounded(it.longitude, 6))
@@ -558,6 +561,7 @@ class SmartFleetService : Service() {
         const val KEY_SERVICE_ACTIVE = "service_active"
         const val KEY_DRIVER = "driver_name"
         const val KEY_ALLOWED_BY_HAND = "allowed_apps_by_hand"
+        const val KEY_BLOCKED_BY_HAND = "blocked_apps_by_hand"
         const val KEY_DARK_MODE = "dark_mode"
         const val ACTION_UPDATE_SETTINGS = "com.smartfleet.driver.UPDATE_SHARING_SETTINGS"
         const val ACTION_STOP = "com.smartfleet.driver.STOP_SHARING"

@@ -54,6 +54,14 @@ class PhoneUseWhileDrivingTest {
         assertFalse("an unknown app is not allowed", rules.groupOf("com.unknown", "other").allowed)
     }
 
+    @Test fun anAppCanBeForbiddenByHand() {
+        val mine = AppRules(setOf("com.whatsapp"), setOf("com.spotify.music"))
+        assertEquals(AppGroup.BLOCKED, mine.groupOf("com.spotify.music", "audio"))
+        assertEquals(false, mine.groupOf("com.spotify.music", "audio").allowed)
+        assertEquals(true, mine.groupOf("com.whatsapp", "social").allowed)
+        assertEquals("the built-in list does not change", AppGroup.CHAT, mine.byDefault("com.whatsapp", "social"))
+    }
+
     @Test fun anAppCanBeAllowedByHand() =
         assertEquals(AppGroup.BY_HAND, AppRules(setOf("com.careem.captain")).groupOf("com.careem.captain", "other"))
 

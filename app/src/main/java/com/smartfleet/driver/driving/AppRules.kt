@@ -12,7 +12,8 @@ enum class AppGroup(val text: String, val allowed: Boolean) {
     GAME("game", false),
     INTERNET("internet", false),
     OTHER("other app", false),
-    BY_HAND("allowed by hand", true)
+    BY_HAND("allowed by hand", true),
+    BLOCKED("forbidden by hand", false)
 }
 
 data class FrontApp(val packageName: String, val label: String, val group: AppGroup)
@@ -22,11 +23,17 @@ data class FrontApp(val packageName: String, val label: String, val group: AppGr
  * Everything that is not maps, car, call or music is not allowed, like on the Smart Fleet server.
  * No Android classes here, so it can be tested on a PC: see app/src/test.
  */
-class AppRules(private val allowedByHand: Set<String> = emptySet()) {
+class AppRules(private val allowedByHand: Set<String> = emptySet(), private val blockedByHand: Set<String> = emptySet()) {
 
     /** [category]: maps, audio, social, video, game, productivity or other, as ForegroundAppTracker reports it. */
     fun groupOf(packageName: String, category: String): AppGroup {
+        if (packageName in blockedByHand) return AppGroup.BLOCKED
         if (packageName in allowedByHand) return AppGroup.BY_HAND
+        return byDefault(packageName, category)
+    }
+
+    /** The built-in list, without the choices that were made on this phone. */
+    fun byDefault(packageName: String, category: String): AppGroup {
         return KNOWN[packageName] ?: when (category) {
             "maps" -> AppGroup.MAPS
             "audio" -> AppGroup.MUSIC

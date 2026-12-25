@@ -95,7 +95,8 @@ class ForegroundAppTracker(private val context: Context) {
         }
     }
 
-    private fun appDetails(packageName: String): Pair<String, String> {
+    /** package name -> readable label and category: maps, audio, social, video, game, productivity or other. */
+    fun appDetails(packageName: String): Pair<String, String> {
         return runCatching {
             val info = context.packageManager.getApplicationInfo(packageName, 0)
             val label = context.packageManager.getApplicationLabel(info).toString()

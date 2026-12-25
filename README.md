@@ -3,7 +3,7 @@
 Native Android/Kotlin app for the driver's phone. **It works on its own**: speed, position, road speed limit and used apps are
 shown on the phone. When the car unit (ESP32) is near, the app also sends it this data over Bluetooth (BLE).
 
-Version 1.3.1, 25 December 2026. What changed: see "Changes" at the end.
+Version 1.3.2, 25 December 2026. What changed: see "Changes" at the end.
 
 ## Phone use while driving
 
@@ -17,7 +17,7 @@ While the car moves faster than 10 km/h (GPS speed), the app checks which app is
 - Each use goes into the log on the phone: app, kind, time, seconds, highest speed, place. It is kept for 30 days.
 - **Open the report** shows today, 7 or 30 days: what was not allowed, what was fine, the drives, and *when monitoring was on*. **Send the report** sends it as text with WhatsApp, e-mail or any other app.
 - Standing at a traffic light or parked does not count. The limits (10 km/h, 3 s) are the same as on the Smart Fleet server.
-- **Allow another app while driving** is for an app that the driver needs for work. The report always names these apps.
+- **Choose the allowed apps** is for an app that the driver needs for work, or one that must not be used. The report always names these changes.
 
 What it cannot do: tell a driver from a passenger; see a reply that is typed in a notification without opening the app; know
 whether a call is hands-free; send the report by itself (somebody presses Send; it is not connected to the server yet).
@@ -109,6 +109,11 @@ The payload is normally well below the negotiated MTU. The ESP32 should validate
 - The production car unit accepts GPS (`0003`) from this app. It does not know `0007` (app use) and `0008` (road) yet, so these two are then shown on the phone only.
 
 ## Changes
+
+### 1.3.2
+
+**Choose the allowed apps** (report page): every app on the phone with a switch, to allow it or to forbid it while driving. The report
+names every change. The phone also tells the car unit whether it allowed the open app (`ok`), so the dashboard's own list still counts.
 
 ### 1.3.1
 

@@ -40,6 +40,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".ui.ReportActivity" android:exported="false" android:parentActivityName=".ui.MainActivity" />
+        <activity android:name=".ui.AppsActivity" android:exported="false" android:parentActivityName=".ui.ReportActivity" />
         <service
             android:name=".service.SmartFleetService"
             android:exported="false"

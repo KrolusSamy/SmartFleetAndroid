@@ -83,7 +83,7 @@ class DrivingReport(
         }
         appendLine()
         appendLine(watchedLine())
-        if (allowedByHand.isNotEmpty()) appendLine("Allowed by hand on this phone: " + allowedByHand.joinToString(", "))
+        if (allowedByHand.isNotEmpty()) appendLine("Changed by hand on this phone: " + allowedByHand.joinToString(", "))
         append("An app counts after 3 seconds in front while the phone moves faster than 10 km/h. ")
         append("The phone cannot tell a driver from a passenger.")
     }

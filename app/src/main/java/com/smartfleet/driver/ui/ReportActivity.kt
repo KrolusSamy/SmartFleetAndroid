@@ -3,7 +3,6 @@ package com.smartfleet.driver.ui
 import android.content.Intent
 import android.os.Bundle
 import android.widget.LinearLayout
-import androidx.appcompat.app.AlertDialog
 import com.smartfleet.driver.driving.DrivingLog
 import com.smartfleet.driver.driving.DrivingReport
 import com.smartfleet.driver.driving.PhoneUse
@@ -35,7 +34,7 @@ class ReportActivity : BaseActivity() {
             add(Calendar.DAY_OF_YEAR, 1 - days)
         }.timeInMillis
         val report = DrivingReport(DrivingLog(filesDir).read(from, now + 1), from, now)
-        val byHand = allowedByHand()
+        val byHand = changedByHand()
 
         page.addView(text("Phone use while driving", 24, color("#F4F7FC"), true))
         page.addView(gap(14))
@@ -58,7 +57,7 @@ class ReportActivity : BaseActivity() {
         if (report.notAllowed.isNotEmpty()) section("DETAILS", report.notAllowed.takeLast(50).reversed().map(report::useLine), "")
         page.addView(gap(12))
         page.addView(line(report.watchedLine()))
-        if (byHand.isNotEmpty()) page.addView(line("Allowed by hand on this phone: " + byHand.joinToString(", ")))
+        if (byHand.isNotEmpty()) page.addView(line("Changed by hand on this phone: " + byHand.joinToString(", ")))
         page.addView(gap(18))
 
         val send = primaryButton("Send the report")
@@ -72,8 +71,8 @@ class ReportActivity : BaseActivity() {
             startActivity(Intent.createChooser(intent, "Send the report"))
         }
         page.addView(send, LinearLayout.LayoutParams(-1, dp(54)))
-        val allow = secondaryButton("Allow another app while driving")
-        allow.setOnClickListener { chooseAllowed() }
+        val allow = secondaryButton("Choose the allowed apps")
+        allow.setOnClickListener { startActivity(Intent(this, AppsActivity::class.java)) }
         page.addView(allow, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
         val back = secondaryButton("Back")
         back.setOnClickListener { finish() }
@@ -90,39 +89,22 @@ class ReportActivity : BaseActivity() {
 
     private fun line(value: String) = text(value, 14, color("#C7D2E2"), false).apply { setPadding(0, dp(4), 0, dp(4)) }
 
-    private fun allowedPackages(): Set<String> =
-        prefs.getStringSet(SmartFleetService.KEY_ALLOWED_BY_HAND, emptySet()).orEmpty()
-
-    /** Names of the apps that were allowed on this phone. The report shows them, so nobody can hide an app this way. */
-    private fun allowedByHand(): List<String> {
-        val labels = knownApps()
-        return allowedPackages().map { labels[it] ?: it }.sorted()
+    /** Names of the apps that were changed on this phone. The report shows them, so nobody can hide an app this way. */
+    private fun changedByHand(): List<String> {
+        val labels = DrivingLog(filesDir).read(0L, Long.MAX_VALUE).filterIsInstance<PhoneUse>().associate { it.packageName to it.label }
+        fun names(key: String, word: String) = prefs.getStringSet(key, emptySet()).orEmpty().map { (labels[it] ?: nameOf(it)) + " (" + word + ")" }
+        return (names(SmartFleetService.KEY_ALLOWED_BY_HAND, "allowed") + names(SmartFleetService.KEY_BLOCKED_BY_HAND, "not allowed")).sorted()
     }
 
-    /** package name -> label of every app in the log of the last 30 days. */
-    private fun knownApps(): Map<String, String> =
-        DrivingLog(filesDir).read(0L, Long.MAX_VALUE).filterIsInstance<PhoneUse>().associate { it.packageName to it.label }
+    @Suppress("DEPRECATION")
+    private fun nameOf(packageName: String): String = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+    }.getOrDefault(packageName)
 
-    private fun chooseAllowed() {
-        val allowed = allowedPackages()
-        val judged = DrivingLog(filesDir).read(0L, Long.MAX_VALUE).filterIsInstance<PhoneUse>()
-            .filter { !it.group.allowed || it.packageName in allowed }.associate { it.packageName to it.label }
-        val packages = (judged.keys + allowed).sortedBy { judged[it] ?: it }
-        val dialog = AlertDialog.Builder(this).setTitle("Allowed while driving")
-        if (packages.isEmpty()) {
-            dialog.setMessage("Apps appear here after they were used while driving.").setPositiveButton("Close", null).show()
-            return
-        }
-        val checked = BooleanArray(packages.size) { packages[it] in allowed }
-        dialog.setMultiChoiceItems(packages.map { judged[it] ?: it }.toTypedArray(), checked) { _, index, on -> checked[index] = on }
-            .setPositiveButton("Save") { _, _ ->
-                prefs.edit().putStringSet(
-                    SmartFleetService.KEY_ALLOWED_BY_HAND, packages.filterIndexed { index, _ -> checked[index] }.toSet()
-                ).apply()
-                show()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+    /** Back from the list of apps: the names may have changed. */
+    override fun onRestart() {
+        super.onRestart()
+        show()
     }
 
     private companion object {

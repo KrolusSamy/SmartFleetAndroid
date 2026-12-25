@@ -196,6 +196,29 @@ open_app(chat); time.sleep(6)
 check("test mode off: no warning", "Put the phone away" not in sh("dumpsys notification --noredact"))
 open_app(APP); time.sleep(3)
 
+print("-- choose the allowed apps")
+def switch_chat():
+    open_app(APP); time.sleep(3); top(); tap("Open the report"); time.sleep(2)
+    tap("Choose the allowed apps"); time.sleep(4)
+    found = tap("Allow Messages") if chat_name else False
+    shot("14_apps")
+    return found
+
+
+chat_name = "messaging" in chat
+check("the list shows the chat app, and the switch can be tapped", switch_chat())
+sh("input keyevent 4"); time.sleep(1)
+for _ in range(4):
+    swipe(up=False)
+check("the report names the change", any("Messages (allowed)" in t for t in [texts()] + [(swipe(), texts())[1] for _ in range(4)]), texts())
+sh("input keyevent 4"); time.sleep(1); top()
+tap("Test mode (car standing)"); open_app(chat); time.sleep(7)
+check("allowed by hand: no warning", "Put the phone away" not in sh("dumpsys notification --noredact"))
+switch_chat(); sh("input keyevent 4"); time.sleep(1); sh("input keyevent 4"); time.sleep(1)
+open_app(chat); time.sleep(7); shot("15_warning_again")
+check("switched back: the warning is there again", "Put the phone away" in sh("dumpsys notification --noredact"))
+open_app(APP); time.sleep(3); top(); tap("Test mode is ON: tap to end it"); time.sleep(1)
+
 print("-- locked phone")
 sh("svc power stayon false; input keyevent 223"); time.sleep(60)
 check("still running after a minute with the screen off", alive())
